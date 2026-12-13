@@ -180,7 +180,7 @@ form :is(input, textarea, select), select { width: 100%; border: 1px solid var(-
 .tags span, .persona-badge { display: inline-block; max-width: 100%; border: 1px solid var(--plum-line); background: var(--chip); color: var(--violet); padding: 1px 6px; border-radius: 5px; font-size: .73rem; overflow-wrap: anywhere; }
 .card-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px; padding-top: 4px; margin-top: auto; }
 .card-actions .secondary { padding-inline: 4px; }
-.card-actions .quiet { width: var(--compact-control); color: var(--muted); }
+.card-actions .quiet { width: var(--compact-control); padding: 0; color: var(--muted); }
 .card-actions button { min-height: var(--compact-control); }
 .continue-shelf { container: shelf / inline-size; margin-bottom: 24px; }
 .continue-shelf header, .continue-shelf header > div { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
@@ -241,7 +241,7 @@ details[open] > summary .disclosure-arrow { transform: rotate(90deg); }
 .persona-content .form { max-width: 560px; }
 .persona-content p { color: var(--muted); max-width: 65ch; overflow-wrap: anywhere; white-space: pre-wrap; }
 .form { display: grid; gap: 15px; max-width: 690px; }
-.form label { display: grid; gap: 5px; font-weight: 650; }
+.form label:where(:not(.advanced-upload)) { display: grid; gap: 5px; font-weight: 650; }
 .form :is(input, textarea, select) { font-weight: 400; }
 .form button { justify-self: start; }
 .local-image-picker { display: grid; justify-items: start; gap: 8px; }
@@ -507,6 +507,8 @@ textarea { resize: vertical; }
 .model-picker > button { min-height: var(--field-height); white-space: nowrap; }
 .model-picker-field { min-width: 0; display: grid; gap: 5px; }
 .model-picker select { min-width: 0; }
+.model-picker-field :is(input, select), .model-key-field input, .toolbar .search input, .toolbar select, .character-lore-actions select { padding-block: 6px; line-height: 1.35; }
+.model-key-field > button { align-self: end; aspect-ratio: 1; }
 .model-settings .error { margin-bottom: 0; }
 .settings-layout { display: grid; grid-template-columns: var(--sidebar-width) minmax(0, 820px); column-gap: var(--column-gap); }
 .settings-sidebar { align-self: start; position: sticky; top: 90px; }
@@ -718,7 +720,7 @@ textarea { resize: vertical; }
 #card-sites { color: var(--muted); font-size: .85rem; }
 .transfer-panel :is(input, select) { min-width: 0; }
 :is(.transfer, .new-chat-form, .model-settings, .memory-form) select {
-  appearance: auto; text-overflow: ellipsis; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; overflow: hidden;
   min-height: var(--field-height); padding-block: 6px;
 }
 .transfer-panel h2, .tag-dialog h2 { font-size: 1.5rem; line-height: 1.2; }
@@ -728,7 +730,7 @@ textarea { resize: vertical; }
 .card-drop svg { color: var(--accent-text); }
 .card-drop span, .tag-dialog p { color: var(--muted); }
 .card-drop input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
-.transfer-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.transfer-actions { display: flex; align-items: stretch; gap: 8px; flex-wrap: wrap; }
 .transfer-status { display: flex; align-items: center; gap: 8px; }
 .transfer-status svg { color: var(--accent-text); animation: transfer-spin 850ms linear infinite; }
 @keyframes transfer-spin { to { transform: rotate(360deg); } }
@@ -773,12 +775,12 @@ select:disabled { opacity: .58; }
   select, select::picker(select) { appearance: base-select; }
   select { align-items: center; gap: .8em; min-inline-size: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   select::picker-icon {
-    content: ""; width: 7px; height: 7px; flex: none; align-self: center;
-    margin: -3px 4px 0 auto; border: solid var(--muted); border-width: 0 1.5px 1.5px 0;
-    rotate: 45deg;
+    content: ""; flex: none; width: 12px; height: 7px; align-self: center;
+    margin: 0 3px 0 auto; border: 0; background: var(--muted);
+    clip-path: polygon(0 16%, 10% 0, 50% 70%, 90% 0, 100% 16%, 50% 100%);
   }
   select:open { border-color: var(--control-edge); }
-  select:open::picker-icon { rotate: 225deg; margin-block-start: 3px; }
+  select:open::picker-icon { rotate: 180deg; }
   select::picker(select) {
     margin-block: 4px; padding: 4px; background: var(--menu-surface); color: var(--ink);
     border: 1px solid var(--control-edge); border-radius: 9px;
@@ -821,13 +823,13 @@ select:disabled { opacity: .58; }
 @keyframes picker-enter { from { opacity: .75; } }
 
 .masthead .nav { align-self: center; gap: 4px; }
-.masthead .nav button { min-height: var(--compact-control); border: 1px solid transparent; border-radius: var(--field-radius); background: transparent; }
+.masthead .nav button { min-height: var(--field-height); border: 1px solid transparent; border-radius: var(--field-radius); background: transparent; }
 .masthead .nav button:hover:enabled { background: var(--panel); color: var(--ink); }
 .masthead .nav button[aria-current] { background: var(--active-fill); border-color: var(--line); color: var(--ink); }
-.brand-mark { display: grid; flex: none; place-items: center; width: 34px; height: 34px; color: var(--accent-text); background: var(--chip); border: 1px solid var(--plum-line); border-radius: 8px; }
-.brand-mark .navigation-icon { width: 18px; height: 18px; }
+.brand-mark { flex: none; width: 38px; height: 38px; }
+:root[data-scheme="mint"] .brand-mark { filter: brightness(.58) saturate(1.7); }
 .navigation-icon { flex: none; width: 16px; height: 16px; background: currentColor; mask-position: center; mask-repeat: no-repeat; mask-size: contain; }
-.masthead :is(.brand, button[aria-current], button:hover:enabled) .navigation-icon { color: var(--accent-text); }
+.masthead :is(button[aria-current], button:hover:enabled) .navigation-icon { color: var(--accent-text); }
 
 .persona-identity { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 18px; }
 .persona-identity label { display: grid; gap: 5px; min-width: 0; }
@@ -1361,6 +1363,7 @@ body { font-family: var(--dundra-font-system, var(--interface-font)); }
 }
 
 .group-actions button { min-height: var(--compact-control); }
+@media (max-width: 620px) { .masthead .nav button, .chat-group .group-actions button { min-height: var(--touch-control); } }
 .new-chat-character { display: flex; align-items: center; gap: 12px; }
 .new-chat-character strong { overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.35; }
 .form.new-chat-form { padding: 16px; gap: 14px; }
@@ -1488,7 +1491,6 @@ body { font-family: var(--dundra-font-system, var(--interface-font)); }
   align-items: center;
   font: 600 1.5rem/1.2 Georgia, serif;
 }
-.welcome-brand .navigation-icon { color: var(--accent-text); }
 .welcome-steps { margin-block-start: 40px; }
 .welcome-steps li { position: relative; }
 .welcome-steps li:not(:last-child)::after {
@@ -1794,4 +1796,22 @@ body { font-family: var(--dundra-font-system, var(--interface-font)); }
   transition-duration: .01ms !important;
   transition-delay: 0ms !important;
   scroll-behavior: auto !important;
+}
+
+/* Keep native menus on browsers without customizable selects, but draw the arrow ourselves. */
+@supports not (appearance: base-select) {
+  :root select:not([multiple], [size]) {
+    appearance: none;
+    padding-inline-end: 32px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5 11 1.5' fill='none' stroke='%23b3aec4' stroke-width='1.6'/%3E%3C/svg%3E");
+    background-size: 12px 8px;
+    background-position: right 11px center;
+    background-repeat: no-repeat;
+  }
+  :root[data-scheme="mint"] select:not([multiple], [size]) {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5 11 1.5' fill='none' stroke='%23436458' stroke-width='1.6'/%3E%3C/svg%3E");
+  }
+  @media (forced-colors: active) {
+    :root select:not([multiple], [size]) { appearance: auto; background-image: none; }
+  }
 }

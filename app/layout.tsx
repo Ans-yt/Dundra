@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
+  icons: { icon: "/icons/dragon-d.svg" },
   title: "Dundra",
   description: "Your self-hosted character and story workspace.",
 };

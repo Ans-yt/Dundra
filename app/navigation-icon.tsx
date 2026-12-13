@@ -1,5 +1,4 @@
 const icons = {
-  brand: "/icons/book-open.svg",
   library: "/icons/library.svg",
   transfer: "/icons/arrow-up-down.svg",
   chat: "/icons/message.svg",
@@ -7,7 +6,7 @@ const icons = {
   settings: "/icons/settings.svg",
 } as const;
 
-export function NavigationIcon({ name }: { name: keyof typeof icons }) {
-  const icon = <span className="navigation-icon" aria-hidden="true" style={{ maskImage: `url("${icons[name]}")` }} />;
-  return name === "brand" ? <span className="brand-mark" aria-hidden="true">{icon}</span> : icon;
+export function NavigationIcon({ name }: { name: "brand" | keyof typeof icons }) {
+  if (name === "brand") return <img alt="" className="brand-mark" width="38" height="38" src="/icons/dragon-d.svg" />;
+  return <span className="navigation-icon" aria-hidden="true" style={{ maskImage: `url("${icons[name]}")` }} />;
 }
