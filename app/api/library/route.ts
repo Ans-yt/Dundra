@@ -4,6 +4,7 @@ import { beginMemorySummary, exportChatFile, importChatFile, originalFields, con
 import { failure, field, fields, RequestError } from "../../../lib/http";
 import { alternateGreetings, GREETING_LIMIT, TEXT_LIMIT } from "../../../lib/cards";
 import { readChatOptions } from "../../../lib/chat-options-input";
+import { attachmentKinds, validAttachment } from "../../../lib/attachment";
 import { readImage } from "../../../lib/media";
 import sharp from "sharp";
 import { summarizeChat } from "../../../lib/summarize-chat";
@@ -46,7 +47,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     workspaceRequest(request);
-    const body = await fields(request, new URL(request.url).searchParams.get("format") === "jsonl" ? 24_000_000 : 9_000_000);
+    const body = await fields(request, new URL(request.url).searchParams.get("format") === "jsonl" ? 24_000_000 : 20_000_000);
     const id = field(body, "id", 64);
     switch (body.action) {
       case "chat-options":
@@ -62,11 +63,18 @@ export async function POST(request: Request) {
         return Response.json(chatSession(id));
       case "edit-message": {
         const content = body.content;
-        if (typeof content !== "string" || !content.trim() || content.length > 2_000_000) throw new RequestError("Enter a message under 2,000,000 characters.");
+        if (typeof content !== "string" || content.length > 2_000_000) throw new RequestError("Enter a message under 2,000,000 characters.");
         const current = conversation(id);
         const index = current?.messages.findIndex(m => m.id === body.messageId) ?? -1;
         const edited = current && index >= 0 ? applyRules(withScopedRules(connectionAdvanced(chatModelConnection(id).connection.presetName),originalFields(current.chat.character_id).regex_scripts),content,current.messages[index].role==="user"?1:2,"save",current.messages.length-1-index,current.chat.persona || "you",current.chat.character,true) : content;
-        editChatMessage(id, positiveInteger(body.messageId), edited);
+        const media = body.media;
+        if (media != null && (typeof media !== "string" || !validAttachment(media, attachmentKinds(false, false)))) {
+          throw new RequestError("Choose a supported image up to 8 MiB.");
+        }
+        if (!edited.trim() && !(media === undefined ? current?.messages[index]?.media : media)) {
+          throw new RequestError("Add text or an attachment before saving.");
+        }
+        editChatMessage(id, positiveInteger(body.messageId), edited, media);
         return Response.json(chatSession(id));
       }
       case "delete-messages": {

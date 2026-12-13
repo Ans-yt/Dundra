@@ -1,7 +1,7 @@
 "use client";
 
-import { ChevronRight, CircleUserRound, MessageSquare, Plus, Search, Trash2 } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { ChevronLeft, ChevronRight, CircleUserRound, MessageSquare, Plus, Search, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Character, Chat, Persona } from "../lib/types";
 import { ImagePicker, mediaUrl } from "./media";
 import { LoreLinks } from "./lorebooks";
@@ -21,14 +21,51 @@ export function Mark({ id, name, cover = false, hasPortrait = false, src }: { id
   </span>;
 }
 
+function previewText(chat: Chat) {
+  return chat.preview?.replace(/<[^>]*>/g, " ")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/(?:\*{1,3}|~~|`+)(.+?)(?:\*{1,3}|~~|`+)/g, "$1")
+    .replace(/\b_(.+?)_\b/g, "$1").replace(/\s+/g, " ").trim() || "Open conversation";
+}
+
 export function ContinueShelf({ chats, open, disabled, heading = "Continue chatting" }: {
   chats: Chat[]; open: (id: string) => void; disabled: boolean; heading?: string;
 }) {
   const drag = useRef<{ x: number; left: number; moved: boolean } | null>(null);
+  const rail = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ back: false, next: false });
+  useEffect(() => {
+    const shelf = rail.current;
+    if (!shelf) return;
+    function update() {
+      if (!shelf) return;
+      const back = shelf.scrollLeft > 1;
+      const next = shelf.scrollLeft + shelf.clientWidth < shelf.scrollWidth - 1;
+      setEdges(previous => previous.back === back && previous.next === next ? previous : { back, next });
+    }
+    const observer = new ResizeObserver(update);
+    observer.observe(shelf);
+    if (shelf.firstElementChild) observer.observe(shelf.firstElementChild);
+    shelf.addEventListener("scroll", update, { passive: true });
+    update();
+    return () => { observer.disconnect(); shelf.removeEventListener("scroll", update); };
+  }, [chats.length]);
+  function step(direction: number) {
+    const shelf = rail.current;
+    const card = shelf?.firstElementChild;
+    if (!shelf || !card) return;
+    shelf.scrollBy({ left: direction * (card.getBoundingClientRect().width + parseFloat(getComputedStyle(shelf).columnGap)),
+      behavior: document.documentElement.dataset.motion === "reduced" || matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+  }
   if (!chats.length) return null;
   return <section aria-label={heading} className="continue-shelf">
-    <h2>{heading}</h2>
-    <div className="continue-grid" tabIndex={chats.length > 3 ? 0 : undefined}
+    <header><h2>{heading}</h2>
+      {(edges.back || edges.next) && <div>
+        <button type="button" className="quiet" aria-label="Previous chats" disabled={!edges.back} onClick={() => step(-1)}><ChevronLeft size={18}/></button>
+        <button type="button" className="quiet" aria-label="Next chats" disabled={!edges.next} onClick={() => step(1)}><ChevronRight size={18}/></button>
+      </div>}
+    </header>
+    <div className="continue-grid" ref={rail}
       onDragStart={event => event.preventDefault()}
       onPointerDown={event => {
         const shelf = event.currentTarget;
@@ -52,9 +89,9 @@ export function ContinueShelf({ chats, open, disabled, heading = "Continue chatt
       {[...chats].sort((a, b) => b.updated.localeCompare(a.updated)).map((chat) =>
       <button className="continue-card" key={chat.id} onClick={() => open(chat.id)} disabled={disabled}>
         <Mark id={chat.character_id} name={chat.character} hasPortrait={chat.hasPortrait} />
-        <span className="continue-copy"><strong>{chat.title}</strong>
+        <span className="continue-copy"><strong title={chat.title}>{chat.title}</strong>
           {chat.persona && <span className="continue-persona">as {chat.persona}</span>}
-          <small>{chat.preview || "Open conversation"}</small>
+          <small>{previewText(chat)}</small>
         </span>
       </button>)}</div>
   </section>;
@@ -84,7 +121,7 @@ export function ChatsView({ all, characters, search, setSearch, open, start, rem
 }) {
   const [sort, setSort] = useState("latest");
   const query = search.trim().toLowerCase();
-  const chats = all.filter((chat) => [chat.title, chat.character, chat.persona].join(" ").toLowerCase().includes(query))
+  const chats = all.filter((chat) => [chat.title, chat.character, chat.persona, previewText(chat)].join(" ").toLowerCase().includes(query))
     .sort((a, b) => sort === "oldest" ? a.updated.localeCompare(b.updated) : b.updated.localeCompare(a.updated));
   const groups = new Map<string, Chat[]>();
   for (const chat of chats) {
@@ -99,15 +136,16 @@ export function ChatsView({ all, characters, search, setSearch, open, start, rem
     {[...groups.values()].map((group) => {
       const first = group[0];
       const character = characters.find((item) => item.id === first.character_id);
-      return <details className="chat-group" key={first.character_id} open={query ? true : undefined}>
+      return <div className="chat-group" key={first.character_id}>
+        <details open={query ? true : undefined}>
         <summary><Mark id={first.character_id} name={first.character} hasPortrait={character?.hasPortrait} />
           <span className="stacked"><strong>{first.character}</strong><small>{plural(group.length, "chat")}</small></span>
           <ChevronRight size={17} className="disclosure-arrow" />
         </summary>
         <div className="group-content">
-          {group.map((chat) => <div className="conversation-item" key={chat.id}>
+          {group.map((chat, index) => <div className="conversation-item" key={chat.id}>
             <button className="conversation-row" onClick={() => open(chat.id)} disabled={disabled}>
-              <span className="stacked"><strong>{chat.title}</strong><small>{chat.preview || "Open conversation"}</small></span>
+              <span className="stacked"><strong>{chat.title === first.character || chat.title === character?.name ? "Conversation " + (sort === "oldest" ? index + 1 : group.length - index) : chat.title}</strong><small>{previewText(chat)}</small></span>
               <span className="conversation-meta">{chat.persona && <span className="persona-badge">as {chat.persona}</span>}
                 <time dateTime={chat.updated}>{dateFormat.format(new Date(chat.updated))}</time>
                 <span className="message-count" aria-label={plural(chat.message_count, "message")}><MessageSquare size={14} />{chat.message_count}</span>
@@ -116,9 +154,10 @@ export function ChatsView({ all, characters, search, setSearch, open, start, rem
             <button type="button" className="quiet danger" title="Delete chat" aria-label={"Delete chat " + chat.title} disabled={disabled}
               onClick={() => remove(chat)}><Trash2 size={16} aria-hidden="true" /></button>
           </div>)}
-          {character && <footer className="group-actions"><button className="secondary" onClick={() => start(character)} disabled={disabled} aria-label={"New chat with " + first.character}><Plus size={15} /> New chat</button></footer>}
         </div>
-      </details>;
+        </details>
+        {character && <div className="group-actions"><button className="secondary" onClick={() => start(character)} disabled={disabled} aria-label={"New chat with " + first.character}><Plus size={15} /> New chat</button></div>}
+      </div>;
     })}
     {!groups.size && <p className="notice" role="status">{query ? "No chats match this search." : "Start a chat from the character library and it will appear here."}</p>}
   </Manager>;

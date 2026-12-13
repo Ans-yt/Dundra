@@ -5,13 +5,14 @@ import { AppAlert } from "./alerts";
 import type { Problem } from "../lib/diagnostics";
 import { ArrowLeft, ArrowUp, Cpu, Settings2, Square } from "lucide-react";
 import type { ChatSession, Persona } from "../lib/types";
-import { chatHistoryText, expandNames, personaText } from "../lib/chat-text";
+import { chatHistoryText, expandNames } from "../lib/chat-text";
 import { LoreLinks } from "./lorebooks";
 import { ThinkingPicker } from "./thinking-picker";
 import { ChatSettings, chatTextStyle, type ChatSettingsChange, type ChatViewPreview } from "./chat-settings";
 import { attachmentKinds } from "../lib/attachment";
 import type { Advanced } from "../lib/tavern";
-import { Paperclip, UserPen } from "lucide-react";
+import { useChatAttachment } from "./chat-attachment";
+import { Pencil, UserPen } from "lucide-react";
 import { ChatMessage } from "./chat-message";
 import { mediaUrl } from "./media";
 import { ChatPersonaPicker, type PersonaDraft } from "./chat-persona-picker";
@@ -34,7 +35,7 @@ type ChatWorkspaceProps = {
   onDismissError: () => void;
   onBack: () => void;
   onImport: (file: File) => void;
-  onRename: () => void;
+  onRename: (title: string) => Promise<boolean>;
   onDelete: () => void;
   onDeleteFrom: (messageId: number) => Promise<boolean>;
   onPersona: (id: string) => void;
@@ -43,7 +44,7 @@ type ChatWorkspaceProps = {
   onThinking: (level: string) => void;
   onSettings: (changes: ChatSettingsChange) => Promise<boolean>;
   onSummarize: () => Promise<boolean>;
-  onEdit: (id: number, content: string) => Promise<boolean>;
+  onEdit: (id: number, content: string, media?: string | null) => Promise<boolean>;
   onVariant: (id: number, variant: number) => void;
   onFork: (id: number) => void;
   onDraft: (value: string) => void;
@@ -75,22 +76,27 @@ export function ChatWorkspace({ session, advanced, personas, draft, preview, loc
   const player = chat.persona || "You";
   const countTokens = useTokenCounter();
   const formats = preferences.options.formats;
-  const selectedPersona = personas.find(({ id }) => id === chat.persona_id);
+  const [rename, setRename] = useState<string | null>(null);
+  const [awayFromEnd, setAwayFromEnd] = useState(false);
+  const [showTokens, setShowTokens] = useState(false);
   const historyTokens = useMemo(() => countTokens
     ? messages.reduce((total, message) => total + countTokens(chatHistoryText(message, formats, chat.character, chat.persona || "you")), 0) : null,
   [countTokens, messages, formats, chat.character, chat.persona]);
-  const summary = preferences.memoryStatus.summary;
-  const extraTokens = useMemo(() => countTokens ? countTokens(personaText(selectedPersona)) + countTokens(preferences.options.memory) + countTokens(summary) : null,
-    [countTokens, selectedPersona, preferences.options.memory, summary]);
-  const totalTokens = historyTokens !== null && extraTokens !== null ? historyTokens + preferences.promptTokens + extraTokens : null;
+  const { tokens } = preferences;
+  const breakdown = [
+    { label: tokens.ordered ? "Preset, character & persona" : "Prompt & lore", value: tokens.prompt },
+    { label: tokens.ordered ? "Chat name" : "Character instructions", value: tokens.instructions },
+    { label: "Persona", value: tokens.persona },
+    { label: "Memory & author’s note", value: tokens.memory },
+    { label: "Chat history", value: tokens.includesHistory ? historyTokens : 0 },
+  ];
+  const totalTokens = historyTokens === null ? null : breakdown.reduce((sum, row) => sum + (row.value ?? 0), 0);
   const subtitle = [chat.title !== chat.character ? chat.character : "", chat.persona ? "as " + chat.persona : ""].filter(Boolean).join(" · ");
-  const allowed=attachmentKinds(advanced.enabled && advanced.audio,advanced.enabled && advanced.video);
-  const [attachment,setAttachment]=useState<{name:string;url:string}|null>(null);
-  const [fileError,setFileError]=useState("");
-  const [reading,setReading]=useState(false);
-  const canSend = Boolean(provider.model && !locked && !reading && (draft.trim() || attachment));
+  const allowed = attachmentKinds(advanced.enabled && advanced.audio, advanced.enabled && advanced.video);
+  const attachment = useChatAttachment(allowed, locked);
+  const canSend = Boolean(provider.model && !locked && !attachment.reading && (draft.trim() || attachment.url));
   async function send() {
-    if (canSend && await onReply("send",undefined,attachment?.url)) setAttachment(null);
+    if (canSend && await onReply("send", undefined, attachment.url)) attachment.reset();
   }
   const transcript = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLFormElement>(null);
@@ -161,6 +167,7 @@ export function ChatWorkspace({ session, advanced, personas, draft, preview, loc
       if (follow.current && view.autoscroll) pane.scrollTop = pane.scrollHeight;
     });
     observer.observe(pane);
+    if (pane.firstElementChild) observer.observe(pane.firstElementChild);
     return () => observer.disconnect();
   }, [view.autoscroll]);
 
@@ -185,7 +192,9 @@ export function ChatWorkspace({ session, advanced, personas, draft, preview, loc
           <ArrowLeft size={17} aria-hidden="true" /> <span>Chats</span>
         </button>
         <div className="chat-heading">
-          <h1 title={chat.title}>{chat.title}</h1>
+          <h1><button type="button" disabled={locked} aria-label="Manage chat" title={chat.title} onClick={() => setRename(chat.title)}>
+            <span>{chat.title}</span><Pencil size={14} aria-hidden="true" />
+          </button></h1>
           {subtitle && <p>{subtitle}</p>}
         </div>
         <div className="chat-provider">
@@ -203,7 +212,9 @@ export function ChatWorkspace({ session, advanced, personas, draft, preview, loc
             {panelOpen && <ChatSettings preferences={preferences} advanced={advanced} chatId={chat.id} locked={locked} error={error} onClose={closeSettings}
               onModelsChanged={onModelsChanged} onSave={onSettings} onSummarize={onSummarize} onPreview={setVisual} width={drawerWidth} onWidth={setDrawerWidth} />}
           </details>
-          <span className="chat-total-count"><span>Total </span><TokenCount value={totalTokens} label="Total" title="Estimated total for the active prompt or preset, persona, chat history, and saved summary" /></span>
+          <button className="chat-total-count" type="button" onClick={() => setShowTokens(true)} title="View token breakdown">
+            <span>Total </span><TokenCount value={totalTokens} label="Total" title="View estimated text tokens" />
+          </button>
         </div>
       </div>
     </header>
@@ -211,13 +222,11 @@ export function ChatWorkspace({ session, advanced, personas, draft, preview, loc
     <div className="chat-reading-pane" role="region" aria-label="Conversation" tabIndex={0} ref={transcript}
       onScroll={(event) => {
         const pane = event.currentTarget;
-        follow.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 64;
+        const remaining = pane.scrollHeight - pane.scrollTop - pane.clientHeight;
+        follow.current = remaining < 64;
+        setAwayFromEnd(remaining > 180);
       }}>
       <div className="chat-transcript">
-        <div className="chat-management">
-          <button type="button" className="quiet" disabled={locked} onClick={onRename}>Rename chat</button>
-          <button type="button" className="quiet danger" disabled={locked} onClick={onDelete}>Delete chat</button>
-        </div>
         {!messages.length && !preview && <p className="chat-empty">Write a message to start the conversation.</p>}
         {firstShown > 0 && <button type="button" className="secondary chat-load-earlier" disabled={locked} onClick={() => {
           const pane = transcript.current;
@@ -230,6 +239,7 @@ export function ChatWorkspace({ session, advanced, personas, draft, preview, loc
           const avatar = message.player ? { speaker: messagePlayer, portrait: message.player.id && message.player.portrait
             ? mediaUrl("persona", message.player.id, message.player.portrait) : undefined } : playerAvatar;
           const shown = active ? { ...message,
+            media: active.mode === "alternate" ? undefined : message.media,
             thinkingMs: active.mode === "continue" && message.thinkingMs !== undefined ? message.thinkingMs + (active.thinkingMs ?? 0) : active.thinkingMs,
             edited: active.mode === "continue" && message.edited,
             displayContent: active.mode === "continue"
@@ -253,13 +263,18 @@ export function ChatWorkspace({ session, advanced, personas, draft, preview, loc
     <div className="chat-dock">
       {error && !panelOpen && <AppAlert {...error} dismiss={onDismissError} />}
       <div className="chat-dock-meta">
-        {!provider.model && <p className="chat-model-hint" role="status">Choose a model in Chat settings to send messages.</p>}
+        {awayFromEnd && <button className="quiet jump-latest" type="button" onClick={() => {
+          const pane = transcript.current;
+          if (pane) { follow.current = true; pane.scrollTop = pane.scrollHeight; }
+        }}>Jump to latest</button>}
+        {!provider.model && <button className="chat-model-hint" type="button" onClick={() => {
+          if (menu.current) menu.current.open = true;
+        }}>Set up a model to chat</button>}
         <span className="chat-history-count">History <TokenCount value={historyTokens} label="Chat history" /></span>
       </div>
       <form className="chat-composer" ref={composer} onSubmit={(event) => { event.preventDefault(); void send(); }}>
-        {fileError && <AppAlert message={fileError} tone="warning" />}
-        {attachment && preview?.mode !== "send" && <div className="attached-file">{attachment.url.startsWith("data:image/") && <img src={attachment.url} alt="Attachment preview"/>}{attachment.name}<button className="quiet" type="button" disabled={locked} onClick={()=>setAttachment(null)}>Remove</button></div>}
-        <textarea ref={input} aria-label="Your message" placeholder="Enter to send · Shift+Enter for a new line" rows={1} maxLength={8000}
+        {preview?.mode !== "send" && attachment.preview}
+        <textarea onPaste={attachment.paste} ref={input} aria-label="Your message" placeholder="Enter to send · Shift+Enter for a new line" rows={1} maxLength={8000}
           readOnly={locked} value={draft} onChange={(event) => onDraft(event.target.value)} onKeyDown={(event) => {
             if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault();
@@ -272,17 +287,8 @@ export function ChatWorkspace({ session, advanced, personas, draft, preview, loc
             <ChatTransfer chatId={chat.id} locked={locked} onImport={onImport} />
           </div>
           <div className="chat-send-tools">
-            {provider.model && <button type="button" className="quiet" title="Draft a message as your persona" aria-label="Impersonate persona" disabled={locked || !!draft.trim() || !!attachment} onClick={() => void onReply("impersonate")}><UserPen size={16} /></button>}
-            <label className="attach-media" title="Attach media"><Paperclip size={17}/><input type="file" aria-label="Attach media" accept={allowed.join(",")} disabled={locked || reading}
-              onChange={async e=>{
-                const f=e.target.files?.[0];e.target.value="";if(!f)return;
-                setFileError("");
-                if(!allowed.includes(f.type) || !f.size || f.size>8*1024*1024){setFileError("Choose a supported file up to 8 MiB.");return;}
-                const reader=new FileReader();setReading(true);
-                reader.onload=()=>setAttachment({name:f.name,url:String(reader.result)});
-                reader.onerror=()=>setFileError("Could not read the attachment.");
-                reader.onloadend=()=>setReading(false);reader.readAsDataURL(f);
-              }}/></label>
+            {provider.model && <button type="button" className="quiet" title="Draft a message as your persona" aria-label="Impersonate persona" disabled={locked || !!draft.trim() || !!attachment.url} onClick={() => void onReply("impersonate")}><UserPen size={16} /></button>}
+            {attachment.picker}
             {provider.model && provider.thinking.enabled && <ThinkingPicker key={provider.id} model={provider.model}
               levels={provider.thinking.levels} value={preferences.thinkingLevel} disabled={locked} change={onThinking}/>}
             {preview ? <button type="button" className="secondary chat-send" onClick={onStop} aria-label="Stop reply" title="Stop reply"><Square size={15} aria-hidden="true" /></button>
@@ -291,6 +297,26 @@ export function ChatWorkspace({ session, advanced, personas, draft, preview, loc
         </div>
       </form>
     </div>
+    {rename !== null && <PresetDialog compact title="Manage chat" close={() => { if (!locked) setRename(null); }}>
+      <form className="form new-chat-form" onSubmit={async event => {
+        event.preventDefault();
+        if (rename.trim() && await onRename(rename.trim())) setRename(null);
+      }}>
+        <label>Chat title<input autoFocus maxLength={100} value={rename} required onChange={event => setRename(event.target.value)} /></label>
+        {error && <AppAlert {...error} />}
+        <div className="manage-actions">
+          <button type="button" className="quiet danger" disabled={locked} onClick={() => { setRename(null); onDelete(); }}>Delete chat</button>
+          <button className="primary" disabled={locked || !rename.trim() || rename.trim() === chat.title}>Rename chat</button>
+        </div>
+      </form>
+    </PresetDialog>}
+    {showTokens && <PresetDialog compact title="Estimated tokens" close={() => setShowTokens(false)}>
+      <dl className="token-breakdown">
+        {breakdown.map(row => !!row.value && <div key={row.label}><dt>{row.label}</dt><dd>{row.value.toLocaleString()}</dd></div>)}
+        <div><dt>Total</dt><dd>{totalTokens?.toLocaleString() ?? "…"}</dd></div>
+      </dl>
+      <p className="token-caption">Saved text before context trimming. Drafts and media are excluded. {tokens.includesHistory ? "Openings count once in history." : "This preset skips chat history."}</p>
+    </PresetDialog>}
     {deleteIndex >= 0 && <PresetDialog title="Delete messages?" close={() => { if (!locked) setDeleteTarget(null); }}>
       <p className="preset-import-content">{deleteIndex === messages.length - 1
         ? "This message will be permanently deleted."

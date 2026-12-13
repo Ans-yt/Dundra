@@ -115,7 +115,8 @@ export function ModelSettingsForm({ onSaved, initialProfile }: { onSaved: (model
         const current = value.profiles.find((profile) => profile.id === (initialProfile ?? value.activeId));
         if (current) {
           apply(current);
-          void run("models", { endpoint: current.endpoint, profileId: current.id });
+          if (current.model || current.hasKey) void run("models", { endpoint: current.endpoint, profileId: current.id });
+          else setBusy(null);
         } else {
           apply(newProfile);
           setBusy(null);
@@ -183,7 +184,7 @@ export function ModelSettingsForm({ onSaved, initialProfile }: { onSaved: (model
     const selected = profiles?.profiles.find((profile) => profile.id === id);
     if (selected) {
       apply(selected);
-      void run("models", { profileId: selected.id, endpoint: selected.endpoint });
+      if (selected.model || selected.hasKey) void run("models", { profileId: selected.id, endpoint: selected.endpoint });
     } else apply(newProfile);
   }
 
@@ -206,7 +207,7 @@ export function ModelSettingsForm({ onSaved, initialProfile }: { onSaved: (model
       onChange={(event) => { setEndpoint(event.target.value); edited(true); }} /></label>
     <div className="model-key-field"><label>API key <small>{settings?.hasKey ? "A key is saved" : "Optional"}</small>
       <input type={visible ? "text" : "password"} autoComplete="new-password" spellCheck={false} maxLength={2048} value={key || (visible && !newOrigin ? revealed : "")} disabled={saving || clearKey}
-        placeholder={settings?.hasKey && !newOrigin ? "Enter a new key to replace the saved key" : "Enter a key if your provider requires one"}
+        placeholder={settings?.hasKey && !newOrigin ? "Replace saved key" : "Enter API key"}
         onChange={(event) => { setRevealed(""); setKey(event.target.value); edited(true); }} />
     </label>
     <button type="button" className="secondary" aria-label={visible ? "Hide API key" : "Show API key"} title={visible ? "Hide API key" : "Show API key"} disabled={saving || clearKey || revealing} onClick={async () => {

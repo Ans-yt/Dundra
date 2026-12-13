@@ -167,7 +167,18 @@ export function ChatSettings({ preferences, advanced, chatId, locked, error, onC
   const dock = advanced.enabled ? position.dock : undefined;
   const floatingPosition = dock === "float" ? { "--drawer-x": position.x + "px", "--drawer-y": position.y + "px" } as CSSProperties : undefined;
   return <>{snap && <div className="chat-snap-preview" data-edge={snap} aria-hidden="true" />}
-    <aside className="chat-settings-drawer" data-dock={dock} style={floatingPosition} aria-label="Chat settings panel">
+    <aside className="chat-settings-drawer" onKeyDown={event => {
+      if (event.key !== "Tab" || event.target instanceof Element && event.target.closest("dialog")) return;
+      const panel = event.currentTarget;
+      if (panel.clientWidth < window.innerWidth - 2) return;
+      const controls = Array.from(panel.querySelectorAll<HTMLElement>(
+        'button, input, select, textarea, summary, a[href], [tabindex]'
+      )).filter(el => el.tabIndex >= 0 && !el.matches(":disabled") && el.getClientRects().length > 0 && !el.closest("details:not([open]) > :not(summary)"));
+      if (event.target === (event.shiftKey ? controls[0] : controls.at(-1))) {
+        event.preventDefault();
+        (event.shiftKey ? controls.at(-1) : controls[0])?.focus();
+      }
+    }} data-dock={dock} style={floatingPosition} aria-label="Chat settings panel">
     {(dock === "float" ? ["left", "right"] as const : [dock === "left" ? "right" : "left"] as const).map(side =>
       <div key={side} role="separator" tabIndex={0} aria-label={`Resize settings from the ${side}`} aria-orientation="vertical"
         aria-valuemin={300} aria-valuemax={800} aria-valuenow={width} className="chat-drawer-resize" data-edge={side}
@@ -190,6 +201,7 @@ export function ChatSettings({ preferences, advanced, chatId, locked, error, onC
           changeWidth(side, (event.key === "ArrowRight" ? 16 : -16) * (side === "left" ? -1 : 1), rect.width, rect.left);
         }} />)}
     <div className="chat-settings-head">
+      {advanced.enabled && <h2 className="drawer-mobile-title">Chat settings</h2>}
       {advanced.enabled ? <button type="button" className="drawer-grip" aria-label="Move chat settings" title="Drag to float or dock. Click to cycle positions."
         onPointerDown={startDrag} onPointerMove={moveDrawer} onPointerUp={finishDrag} onPointerCancel={() => { drag.current = null; setSnap(null); }}
         onClick={(event) => {
@@ -213,7 +225,7 @@ export function ChatSettings({ preferences, advanced, chatId, locked, error, onC
       <ModelSettingsForm key={editingProfile} initialProfile={editingProfile} onSaved={(model) => void (async () => {
         if (await onModelsChanged(model)) { setEditingProfile(null); setSaved(true); }
       })()} />
-    </div> : <form id="chat-settings-form" className="chat-settings-body" onSubmit={save} onInvalid={(event) => {
+    </div> : <form key={tab} id="chat-settings-form" className="chat-settings-body" onSubmit={save} onInvalid={(event) => {
       const section = (event.target as HTMLElement).closest("details");
       if (section) section.open = true;
     }}>
@@ -223,12 +235,15 @@ export function ChatSettings({ preferences, advanced, chatId, locked, error, onC
           <button type="button" className="secondary" disabled={locked} onClick={() => { setEditingProfile("new"); setSaved(false); }}><Plus size={15} /> New</button>
         </div>
         <div className="chat-profile-list">{preferences.profiles.map((profile) => <div className="chat-profile-row" key={profile.id}>
-          <button type="button" className="profile-choice" aria-pressed={preferences.provider.id === profile.id} disabled={locked || !profile.model} onClick={() => void onSave({ profileId: profile.id })}>
-            <span><strong>{profile.name}</strong><small>{profile.model || "Choose a model"} · {profileHost(profile.endpoint)}</small></span>
+          {!profile.model ? <button type="button" className="profile-choice" disabled={locked}
+            onClick={() => { setEditingProfile(profile.id); setSaved(false); }}>
+            <span><strong>{profile.name}</strong><small>Set up a model</small></span><Plus size={16} />
+          </button> : <><button type="button" className="profile-choice" aria-pressed={preferences.provider.id === profile.id} disabled={locked} onClick={() => void onSave({ profileId: profile.id })}>
+            <span><strong>{profile.name}</strong><small>{profile.model} · {profileHost(profile.endpoint)}</small></span>
             {preferences.provider.id === profile.id && <Check size={16} aria-hidden="true" />}
           </button>
           <button type="button" className="quiet" aria-label={"Edit " + profile.name + " profile"} disabled={locked}
-            onClick={() => { setEditingProfile(profile.id); setSaved(false); }}>Edit</button>
+            onClick={() => { setEditingProfile(profile.id); setSaved(false); }}>Edit</button></>}
         </div>)}</div>
         {preferences.profileId && <button type="button" className="quiet" disabled={locked} onClick={() => void onSave({ profileId: null })}>Follow default profile</button>}
       </section>

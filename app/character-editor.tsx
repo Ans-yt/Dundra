@@ -17,8 +17,12 @@ import { Mark } from "./workspace";
 
 type Opening = { id: number; text: string };
 
-function Openings({ initial, character, player }: { initial: string[]; character: string; player: string }) {
+function Openings({ initial, character, player, onDirty }: { initial: string[]; character: string; player: string; onDirty: (value: boolean) => void }) {
   const [items, setItems] = useState<Opening[]>(() => initial.map((text, id) => ({ id, text })));
+  const original = useRef(initial);
+  useEffect(() => {
+    onDirty(items.length !== original.current.length || items.some((item, index) => item.text !== original.current[index]));
+  }, [items, onDirty]);
   const [active, setActive] = useState(0);
   const [preview, setPreview] = useState(false);
   const next = useRef(initial.length);
@@ -154,16 +158,26 @@ function CharacterLorebooks({ owner, selected, change }: {
   </fieldset>;
 }
 
-export function CharacterEditor({ item, player, pending, error, save }: {
+export function CharacterEditor({ item, player, pending, error, save, onDirty }: {
+  onDirty: (value: boolean) => void;
   item?: Character; player: string; pending: boolean; error: Problem | null; save: (fields: object) => void;
 }) {
   const [name, setName] = useState(item?.name ?? "");
+  const [instructions, setInstructions] = useState(item?.instructions ?? "");
+  const [openingDirty, setOpeningDirty] = useState(false);
   const [nickname, setNickname] = useState(item?.nickname ?? "");
   const nicknameHelp = useId();
   const [description, setDescription] = useState(item?.description ?? "");
   const [tags, setTags] = useState(item?.tags ?? "");
   const [portrait, setPortrait] = useState<string | null>();
   const [lorebookIds, setLorebookIds] = useState<string[]>();
+  const firstLinks = useRef<string[] | undefined>(undefined);
+  useEffect(() => {
+    firstLinks.current ??= lorebookIds;
+    onDirty(openingDirty || name !== (item?.name ?? "") || nickname !== (item?.nickname ?? "") ||
+      description !== (item?.description ?? "") || tags !== (item?.tags ?? "") || instructions !== (item?.instructions ?? "") ||
+      portrait !== undefined || JSON.stringify(lorebookIds) !== JSON.stringify(firstLinks.current));
+  }, [onDirty, item, name, nickname, description, tags, instructions, portrait, lorebookIds, openingDirty]);
   const [dragging, setDragging] = useState(false);
   const { input, read, remove, reading, error: uploadError } = useImageUpload(setPortrait);
   const art = portrait === undefined && item?.hasPortrait && item.id
@@ -207,8 +221,8 @@ export function CharacterEditor({ item, player, pending, error, save }: {
         <small id={nicknameHelp} className="character-name-help">Optional nickname used in chats and in the model’s prompt.</small>
       </label>
       <label>Description<textarea name="description" maxLength={600} rows={3} value={description} onChange={event => setDescription(event.target.value)} /></label>
-      <label>Character instructions<textarea name="instructions" required maxLength={80000} rows={5} defaultValue={item?.instructions} /></label>
-      <Openings initial={[item?.greeting ?? "", ...(item?.alternateGreetings ?? [])]} character={nickname.trim() || name} player={player} />
+      <label>Character instructions<textarea name="instructions" required maxLength={80000} rows={5} value={instructions} onChange={event => setInstructions(event.target.value)} /></label>
+      <Openings onDirty={setOpeningDirty} initial={[item?.greeting ?? "", ...(item?.alternateGreetings ?? [])]} character={nickname.trim() || name} player={player} />
       <label>Tags<input name="tags" maxLength={5000} placeholder="Mystery, Fantasy" value={tags} onChange={event => setTags(event.target.value)} /></label>
       <CharacterLorebooks owner={item?.id} selected={lorebookIds} change={setLorebookIds} />
       {error && <AppAlert {...error} />}

@@ -104,9 +104,9 @@ export function CardsView({ library, onImport }: { library: Library; onImport: (
           <button className="secondary" disabled={!!status}><Link2 size={16} /> Load from link</button>
         </form>
       </section>
-      <section className="transfer-panel">
+      {current && <section className="transfer-panel">
         <h2>Export a character</h2>
-        {current ? <div className="form">
+        <div className="form">
           <label>Character<select value={current.id} onChange={(event) => setExportId(event.target.value)}>
             {library.characters.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
           </select></label>
@@ -115,14 +115,14 @@ export function CardsView({ library, onImport }: { library: Library; onImport: (
             <a className="primary" href={"/api/cards?version=" + version + "&id=" + encodeURIComponent(current.id)} download><Download size={16} /> Export JSON</a>
             <a className="secondary" href={"/api/cards?format=png&version=" + version + "&id=" + encodeURIComponent(current.id)} download><Download size={16} /> Export PNG</a>
           </div>
-        </div> : <p>Import or create a character to export it.</p>}
-      </section>
+        </div>
+      </section>}
     </div>
     {(library.characters.length > 0 || library.chats.length > 0) &&
       <section className="transfer-panel transfer-history">
         <h2>Chat history</h2>
-        <div className="form">
-          {library.characters.length > 0 && <><label>Import chat for<select value={chatCharacter || library.characters[0].id} disabled={!!status} onChange={event => setChatCharacter(event.target.value)}>
+        <div className="history-columns">
+          {library.characters.length > 0 && <div className="form"><label>Import chat for<select value={chatCharacter || library.characters[0].id} disabled={!!status} onChange={event => setChatCharacter(event.target.value)}>
             {library.characters.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
             <label className="secondary advanced-upload chat-file-upload"><Upload size={16} aria-hidden="true" /> Choose chat file
               <input type="file" aria-label="Choose SillyTavern chat file" accept=".jsonl,application/x-ndjson" disabled={!!status} onChange={async event => {
@@ -132,12 +132,12 @@ export function CardsView({ library, onImport }: { library: Library; onImport: (
               try {
                 const body = await chatImportBody(file, chatCharacter || library.characters[0].id);
                 const result = await readResponse<Library>(await fetch("/api/library?format=jsonl", json(body)));
-                onImport(result); setMessage("Chat imported. Open it from My Chats.");
+                onImport(result); setMessage("Chat imported. Open it from Chats.");
               } catch (cause) { setError(networkProblem(cause, "Import chat")); }
               finally { setStatus(""); }
-            }} /></label></>}
-          {library.chats.length > 0 && <><label>Export conversation<select value={chatId || library.chats[0].id} onChange={event => setChatId(event.target.value)}>{library.chats.map(chat => <option key={chat.id} value={chat.id}>{chat.title} · {chat.character} · {new Date(chat.updated).toLocaleDateString()}</option>)}</select></label>
-            <a className="secondary" href={"/api/library?format=jsonl&chat=" + encodeURIComponent(chatId || library.chats[0].id)} download><Download size={16}/> Export JSONL</a></>}
+            }} /></label></div>}
+          {library.chats.length > 0 && <div className="form"><label>Export conversation<select value={chatId || library.chats[0].id} onChange={event => setChatId(event.target.value)}>{library.chats.map(chat => <option key={chat.id} value={chat.id}>{chat.title}{chat.title !== chat.character && " · " + chat.character} · {new Date(chat.updated).toLocaleDateString()}</option>)}</select></label>
+            <a className="secondary" href={"/api/library?format=jsonl&chat=" + encodeURIComponent(chatId || library.chats[0].id)} download><Download size={16}/> Export JSONL</a></div>}
         </div>
       </section>}
     <dialog className="tag-dialog" ref={dialog} aria-labelledby="tag-title" onCancel={(event) => {

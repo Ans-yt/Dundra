@@ -23,7 +23,7 @@ export function ThinkingPicker({ model, levels, value, disabled, change }: {
         const rect = event.currentTarget.getBoundingClientRect();
         setPosition({ left: Math.max(8, Math.min(rect.right - 232, window.innerWidth - 240)), bottom: window.innerHeight - rect.top + 8 });
         setIndex(Math.max(0, options.indexOf(value)));
-      }}><span>{label(value)}</span><ChevronDown size={13} aria-hidden="true"/></button>
+      }}><span>{value ? label(value) : "Default"}</span><ChevronDown size={13} aria-hidden="true"/></button>
     <div ref={panel} id={id} popover="auto" className="effort-panel" style={position} onToggle={e => setOpen(e.newState === "open")}
       onBlur={e => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) panel.current?.hidePopover(); }}>
       <strong key={index}>{label(options[index] || "")}</strong><small title={model}>{model}</small>

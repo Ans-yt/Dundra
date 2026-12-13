@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ArrowLeft, Plus } from "lucide-react";
+import { ArrowLeft, Pencil, Plus } from "lucide-react";
 import { AppAlert } from "./alerts";
 import { readResponse as read } from "./request";
 import { DiagnosticError, networkProblem, type Problem } from "../lib/diagnostics";
@@ -61,6 +61,19 @@ function Workspace() {
   const [data, setData] = useState(empty);
   const [tab, setTab] = useState<Tab>("Library");
   const [editor, setEditor] = useState<Editor | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [leaveFor, setLeaveFor] = useState<Tab | null>(null);
+  const [deleting, setDeleting] = useState<Chat | null>(null);
+  const drafts = useRef(new Map<string, string>());
+  useEffect(() => {
+    if (!dirty) return;
+    function warn(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
   const [selected, setSelected] = useState<Character | null>(null);
   const [portraitChoice, setPortraitChoice] = useState<string | null>();
   const [openChat, setOpenChat] = useState<ChatSession | null>(null);
@@ -127,8 +140,15 @@ function Workspace() {
     return () => { controller.abort(); clearTimeout(timer); };
   }, [openChatId, memoryRunning]);
 
-  function visit(next: Tab) {
-    if (next !== tab) window.scrollTo({ top: 0, behavior: "instant" });
+  function visit(next: Tab, discard = false) {
+    if (editor && dirty && !discard) {
+      setLeaveFor(next);
+      return;
+    }
+    if (openChat && draft && !deleting) drafts.current.set(openChat.chat.id, draft);
+    setDirty(false);
+    setLeaveFor(null);
+    if (editor || next !== tab) window.scrollTo({ top: 0, behavior: "instant" });
     setTab(next);
     setEditor(null);
     setSelected(null);
@@ -162,8 +182,11 @@ function Workspace() {
   }
 
   function resumeChat(id: string) {
-    setDraft("");
-    void action(() => loadChat(id));
+    void action(async () => {
+      await loadChat(id);
+      setDraft(drafts.current.get(id) ?? "");
+      drafts.current.delete(id);
+    });
   }
 
   function save(event: FormEvent<HTMLFormElement>) {
@@ -175,6 +198,7 @@ function Workspace() {
     if (!editor) return;
     void action(async () => {
       setData(await read<Library>(await post("/api/library", { ...fields, action: "save-" + editor.kind, id: editor.item?.id })));
+      setDirty(false);
       setEditor(null);
     });
   }
@@ -193,13 +217,21 @@ function Workspace() {
     });
   }
 
-  function removeChat(chat: Chat) {
-    if (!window.confirm(`Delete “${chat.title}” permanently?`)) return;
-    void action(async () => {
-      setData(await read<Library>(await post("/api/library", { action: "delete-chat", id: chat.id })));
-      if (openChat?.chat.id === chat.id) visit("Chats");
-    });
-  }
+  const deleteDialog = deleting && <PresetDialog compact title="Delete chat?" close={() => { if (!pending) setDeleting(null); }}>
+    <div className="dialog-message">
+      <p>“{deleting.title}” and its messages will be permanently deleted.</p>
+      {error && <AppAlert {...error} />}
+    </div>
+    <footer className="preset-dialog-actions">
+      <button className="quiet" disabled={pending} onClick={() => setDeleting(null)}>Cancel</button>
+      <button className="secondary danger" disabled={pending} onClick={() => void action(async () => {
+        setData(await read<Library>(await post("/api/library", { action: "delete-chat", id: deleting.id })));
+        drafts.current.delete(deleting.id);
+        setDeleting(null);
+        if (openChat?.chat.id === deleting.id) visit("Chats");
+      })}>Delete chat</button>
+    </footer>
+  </PresetDialog>;
 
   async function reply(mode: ReplyMode, messageId?: number, media?: string) {
     if (!openChat?.preferences.provider.model || pending || abort.current || (mode === "send" && !draft.trim() && !media)) return false;
@@ -307,22 +339,20 @@ function Workspace() {
         applySession(saved);
       });
     }
-    return <ChatWorkspace key={chat.id} session={openChat} advanced={advanced} personas={data.personas} draft={draft} preview={preview} locked={locked} error={error} onDismissError={() => setError(null)}
+    return <>{deleteDialog}<ChatWorkspace key={chat.id} session={openChat} advanced={advanced} personas={data.personas} draft={draft} preview={preview} locked={locked} error={error} onDismissError={() => setError(null)}
       onBack={() => visit("Chats")}
       onImport={file => void action(async () => {
         const body = await chatImportBody(file, chat.character_id);
         const imported = await read<ChatSession>(await post("/api/library?format=jsonl", { ...body, open: true }));
+        if (draft) drafts.current.set(chat.id, draft);
         setDraft("");
         applySession(imported);
       })}
-      onRename={() => {
-        const title = window.prompt("Chat title", chat.title);
-        if (title?.trim()) void action(async () => {
-          setData(await read<Library>(await post("/api/library", { action: "rename-chat", id: chat.id, title })));
-          await loadChat(chat.id);
-        });
-      }}
-      onDelete={() => removeChat(chat)}
+      onRename={title => action(async () => {
+        setData(await read<Library>(await post("/api/library", { action: "rename-chat", id: chat.id, title })));
+        await loadChat(chat.id);
+      })}
+      onDelete={() => setDeleting(chat)}
       onDeleteFrom={messageId => updateMessage({ action: "delete-messages", messageId, revision: openChat.revision })}
       onPersona={(personaId) => void updateMessage({ action: "chat-persona", personaId })}
       onSavePersona={(persona) => action(async () => {
@@ -336,14 +366,15 @@ function Workspace() {
       onThinking={(level) => void updatePreference({ action: "chat-thinking", profileId: preferences.provider.id, level })}
       onSettings={(changes) => changes.profileId !== undefined ? updateMessage({ action: "chat-profile", profileId: changes.profileId, includeMessages: true }) : updatePreference({ ...changes, action: "chat-options" })}
       onSummarize={() => updatePreference({ action: "summarize-chat" })}
-      onEdit={(messageId, content) => updateMessage({ action: "edit-message", messageId, content })}
+      onEdit={(messageId, content, media) => updateMessage({ action: "edit-message", messageId, content, media })}
       onVariant={(messageId, variant) => void updateMessage({ action: "select-variant", messageId, variant })}
       onFork={(messageId) => void action(async () => {
         const branch = await read<{ id: string }>(await post("/api/library", { action: "fork-chat", id: chat.id, messageId }));
-        setDraft("");
         await loadChat(branch.id);
+        if (draft) drafts.current.set(chat.id, draft);
+        setDraft("");
       })}
-      onDraft={setDraft} onReply={reply} onStop={() => abort.current?.abort()} />;
+      onDraft={setDraft} onReply={reply} onStop={() => abort.current?.abort()} /></>;
   }
 
   function chooseCharacter(item: Character) {
@@ -369,18 +400,26 @@ function Workspace() {
       </button>
     </header>
     <main id="workspace">
+      {deleteDialog}
+      {leaveFor && <PresetDialog compact title="Discard changes?" close={() => setLeaveFor(null)}>
+        <p className="dialog-message">Your edits to this {editor?.kind} haven’t been saved.</p>
+        <footer className="preset-dialog-actions">
+          <button type="button" className="quiet" onClick={() => setLeaveFor(null)}>Keep editing</button>
+          <button type="button" className="secondary danger" onClick={() => visit(leaveFor, true)}>Discard</button>
+        </footer>
+      </PresetDialog>}
       {loading && <Notice>Opening your workspace…</Notice>}
       {error && editor?.kind !== "character" && !selected && <AppAlert {...error} dismiss={() => setError(null)} />}
 
       {!loading && editor && <Section title={editor.item ? "Edit " + editor.kind : "New " + editor.kind}
-        action={<button className="secondary" disabled={pending} onClick={() => { setError(null); setEditor(null); }}><ArrowLeft size={16} /> Back</button>}>
+        action={<button className="secondary" disabled={pending} onClick={() => visit(tab)}><ArrowLeft size={16} /> Back</button>}>
         {editor.kind === "character" ? <CharacterEditor key={editor.item?.id ?? "new"} item={editor.item}
           player={data.personas.find(persona => persona.id === (editor.item?.defaultPersonaId ?? data.defaultPersonaId))?.name ?? "You"}
-          pending={pending} error={error} save={saveEditor} /> : <form className="form" onSubmit={save}>
+          pending={pending} error={error} save={saveEditor} onDirty={setDirty} /> : <form className="form" onSubmit={save} onChange={() => setDirty(true)}>
           <div className="persona-identity">
             <ImagePicker avatar label="Persona image" disabled={pending}
               src={portraitChoice === undefined && editor.item?.portrait ? mediaUrl("persona", editor.item.id, editor.item.portrait) : portraitChoice}
-              change={setPortraitChoice} />
+              change={value => { setDirty(true); setPortraitChoice(value); }} />
             <label>Name<input name="name" required maxLength={80} defaultValue={editor.item?.name} autoFocus /></label>
           </div>
           <label>Description<textarea name="description" maxLength={4000} rows={3} defaultValue={editor.item?.description} /></label>
@@ -388,11 +427,12 @@ function Workspace() {
         </form>}
       </Section>}
 
-      {!loading && !editor && selected && <PresetDialog compact title={"New chat with " + selected.name} close={() => { if (!pending) setSelected(null); }}>
+      {!loading && !editor && selected && <PresetDialog compact title="New chat" close={() => { if (!pending) setSelected(null); }}>
         <form className="form new-chat-form" onSubmit={start}>
           {error && <AppAlert {...error} dismiss={() => setError(null)} />}
+          <div className="new-chat-character"><Mark id={selected.id} name={selected.name} hasPortrait={selected.hasPortrait} /><strong title={selected.name}>{selected.name}</strong></div>
           <label>Play as<select name="persona" defaultValue={selected.defaultPersonaId ?? data.defaultPersonaId ?? ""}><option value="">No persona</option>{data.personas.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-          {data.personas.length > 0 && <label className="remember-persona"><input type="checkbox" name="rememberPersona" />Use this choice by default for {selected.name}</label>}
+          {data.personas.length > 0 && <label className="remember-persona"><input type="checkbox" name="rememberPersona" />Remember for this character</label>}
           <button className="primary" disabled={pending}>Start chat</button>
         </form>
       </PresetDialog>}
@@ -423,7 +463,7 @@ function Workspace() {
             </div>}
             <div className="card-actions">
               <button className="secondary" disabled={pending} onClick={() => chooseCharacter(item)}>New chat</button>
-              <button className="quiet" disabled={pending} onClick={() => setEditor({ kind: "character", item })} aria-label={"Edit " + item.name}>Edit</button>
+              <button className="quiet" disabled={pending} onClick={() => setEditor({ kind: "character", item })} title="Edit character" aria-label={"Edit " + item.name}><Pencil size={16} aria-hidden="true" /></button>
             </div>
           </div>
           </article>;
@@ -436,7 +476,7 @@ function Workspace() {
       {!loading && tab === "Import & export" && <CardsView library={data} onImport={setData} />}
 
       {!loading && tab === "Chats" && <ChatsView all={data.chats}
-        characters={data.characters} search={search} setSearch={setSearch} open={resumeChat} start={chooseCharacter} remove={removeChat} disabled={pending} />}
+        characters={data.characters} search={search} setSearch={setSearch} open={resumeChat} start={chooseCharacter} remove={setDeleting} disabled={pending} />}
 
       {!loading && !editor && tab === "Personas" && <PersonasView all={data.personas} search={search} setSearch={setSearch}
         defaultId={data.defaultPersonaId} setDefault={personaId => void action(async () => {

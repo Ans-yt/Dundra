@@ -22,6 +22,10 @@ export function SettingsView({ advanced, onSaved }: { advanced: Advanced; onSave
   return <section className="section settings-layout">
     <header className="section-head settings-head"><h1>Settings</h1></header>
     <aside className="settings-sidebar">
+      <select className="settings-section-picker" aria-label="Settings section" value={active}
+        onChange={event => setActive(event.target.value as typeof active)}>
+        {sections.map(section => <option key={section.id} value={section.id}>{section.label}</option>)}
+      </select>
       <nav aria-label="Settings sections">{sections.map(({ id, label, icon: Icon }) =>
         <button key={id} type="button" aria-current={active === id ? "page" : undefined} onClick={() => setActive(id)}>
           <Icon size={17} />{label}

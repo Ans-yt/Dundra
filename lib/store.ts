@@ -9,7 +9,7 @@ import type { CardDraft, CardFields } from "./cards";
 import { defaultGeneration, effectivePrompt, type GenerationConfig } from "./generation";
 import { countTextTokens } from "./tokens";
 import { defaultChatOptions, type ChatOptions } from "./chat-options";
-import { chatHistoryText, chatNameInstruction, expandNames } from "./chat-text";
+import { chatHistoryText, chatNameInstruction, expandNames, personaText } from "./chat-text";
 import type { StoredImage } from "./media";
 
 import type { Character, Chat, ChatPreferences, Conversation, Message, ModelProfile, ModelProfiles, ModelThinking, Persona } from "./types";
@@ -125,6 +125,11 @@ function database() {
       PRIMARY KEY (message_id, ordinal)
     );
     CREATE UNIQUE INDEX IF NOT EXISTS active_message_variant ON message_variants(message_id) WHERE active = 1;
+    CREATE TABLE IF NOT EXISTS alternate_media (
+      message_id INTEGER NOT NULL, ordinal INTEGER NOT NULL, url TEXT NOT NULL,
+      PRIMARY KEY (message_id, ordinal),
+      FOREIGN KEY (message_id, ordinal) REFERENCES message_variants(message_id, ordinal) ON DELETE CASCADE
+    );
     CREATE TABLE IF NOT EXISTS reply_thinking_times (
       message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
       ordinal INTEGER NOT NULL, elapsed_ms INTEGER NOT NULL, PRIMARY KEY (message_id, ordinal)
@@ -285,9 +290,10 @@ const cardNickname = `CASE WHEN json_type(d.original, '$.extras.nickname') = 'te
   THEN NULLIF(substr(trim(json_extract(d.original, '$.extras.nickname')), 1, 80), '') END`;
 const chatQuery = `SELECT c.*, COALESCE(${cardNickname}, x.name) AS character, p.name AS persona, pp.version AS personaPortrait,
     d.portrait IS NOT NULL AS has_portrait,
-    (SELECT substr(CASE WHEN coalesce(v.reasoning, '') <> '' THEN 'Thoughts · ' || v.reasoning
-       WHEN lower(ltrim(m.content)) LIKE '<think>%' THEN 'Thoughts · ' || replace(substr(ltrim(m.content), 8), '</think>', ' · ')
-       ELSE m.content END, 1, 240) FROM messages m LEFT JOIN message_variants v ON v.message_id=m.id AND v.active=1 WHERE m.chat_id = c.id ORDER BY m.id DESC LIMIT 1) AS preview,
+    (SELECT substr(CASE WHEN lower(ltrim(m.content)) LIKE '<think>%' AND instr(m.content, '</think>') > 0
+       THEN ltrim(substr(m.content, instr(m.content, '</think>') + 8))
+       WHEN m.content = '' THEN 'Attachment'
+       ELSE m.content END, 1, 240) FROM messages m WHERE m.chat_id = c.id ORDER BY m.id DESC LIMIT 1) AS preview,
     (SELECT count(*) FROM messages m WHERE m.chat_id = c.id) AS message_count
   FROM chats c JOIN characters x ON x.id = c.character_id LEFT JOIN character_cards d ON d.character_id = x.id LEFT JOIN personas p ON p.id = c.persona_id
   LEFT JOIN persona_portraits pp ON pp.id = p.id`;
@@ -477,53 +483,62 @@ export function chatPreferences(id: string, session?: Conversation): ChatPrefere
   const options = chatOptions(id);
   const cfg = connectionAdvanced(connection.presetName);
   const preset = cfg.enabled && cfg.presets ? cfg.library.find(entry => entry.name === cfg.selected)?.preset : undefined;
-  let promptTokens = countTextTokens(effectivePrompt(generation, connection.promptId));
-  const targets = session?.chat ?? loreTargets(id);
-  const books = targets ? linkedChatLorebooks(targets) : [];
-  const actor = targets ? character(targets.character_id) : undefined;
-  if (targets && (preset || books.length || options.authorNote)) {
-    const current = session ?? conversation(id);
-    if (current) {
-      const { chat, messages } = current;
-      const expand = (s: string) => expandNames(s, chat.character, chat.persona || "you");
-      const settings = { ...generation.current, ...(preset && presetSettings(preset)), ...options.generation };
-      const prefill = expand(settings.prefill);
-      const ordered = Boolean(preset?.prompt_order?.length);
-      const scanDepth = books.reduce((max, book) => book.entries.reduce((depth, entry) => Math.max(depth, entry.scanDepth ?? 0), Math.max(max, book.scan_depth)), 0);
-      const relevant = ordered ? messages : scanDepth ? messages.slice(-scanDepth) : [];
-      const history = relevant.map(message => ({
-        role: message.role,
-        content: chatHistoryText(message, options.formats, chat.character, chat.persona || "you"),
-      }));
-      const context = { character: actor?.name, nickname: chat.character, characterId: chat.character_id, tags: actor?.tags.split(","), seed: id,
-        messageCount: messages.length, previous: loreTiming(id), trigger: "normal" };
-      const lore = activeLore(books, history, context);
-      const embedded = preset?.prompt_order?.length ? activeLore(withEmbeddedLore(originalFields(chat.character_id).character_book, []), history, context) : undefined;
-      if (preset?.prompt_order?.length) {
-        const card = originalFields(chat.character_id);
-        const instructions = actor?.instructions ?? "";
-        const historySet = new Set<object>(history);
-        // Count preset entries before truncation. History, persona and memory have their own counters.
-        const entries = arrangePreset(preset, [{role:"system",content:""}, ...history], { ...settings, prefill:"", contextSize: Infinity },
-          card, card.mes_example ? instructions.replace("Example dialogue:\n" + card.mes_example, "") : instructions,
-          "", "", expand, "send", undefined, options.bonus.examples, lore, embedded);
-        const profilePrompt = generation.prompts.find(item => item.id === connection.promptId);
-        promptTokens = (profilePrompt ? countTextTokens(expand(profilePrompt.content)) : 0) + entries.reduce((sum, entry) => sum + (historySet.has(entry) ? 0 : countTextTokens(entry.content)), 0);
-      } else {
-        promptTokens += [...lore.before_char, ...lore.after_char].reduce((sum, entry) => sum + countTextTokens(expand(entry)), 0);
-      }
-      promptTokens += [...lore.at_depth, ...(embedded?.at_depth ?? [])].reduce((sum, entry) => sum + countTextTokens(expand(entry.content)), 0);
-      promptTokens += countTextTokens(expand(options.authorNote));
-      if (preset) promptTokens += countTextTokens(prefill);
+  const status = memoryStatus(id);
+  const tokens = { instructions: 0, prompt: 0, memory: 0, persona: 0, ordered: false, includesHistory: true };
+  const current = session ?? conversation(id, false);
+  if (current) {
+    const { chat, messages } = current;
+    const books = linkedChatLorebooks(chat);
+    const actor = character(chat.character_id);
+    const player = chat.persona_id ? persona(chat.persona_id) : undefined;
+    const card = originalFields(chat.character_id);
+    const expand = (s: string) => expandNames(s, chat.character, chat.persona || "you");
+    const settings = { ...generation.current, ...(preset && presetSettings(preset)), ...options.generation };
+    const ordered = Boolean(preset?.prompt_order?.length);
+    tokens.ordered = ordered;
+    const summary = [options.memory, status.summary].filter(Boolean).join("\n\n");
+    if (summary) tokens.memory = countTextTokens("Chat summary:\n" + expand(summary));
+    tokens.memory += countTextTokens(expand(options.authorNote));
+    if (actor?.nickname) tokens.instructions = countTextTokens(chatNameInstruction(actor.name, actor.nickname));
+    tokens.prompt = countTextTokens(expand(settings.prefill));
+    const scanDepth = books.reduce((max, book) => book.entries.reduce((depth, entry) => Math.max(depth, entry.scanDepth ?? 0), Math.max(max, book.scan_depth)), 0);
+    const relevant = ordered ? messages : scanDepth ? messages.slice(-scanDepth) : [];
+    const history = relevant.map(message => ({
+      role: message.role,
+      content: chatHistoryText(message, options.formats, chat.character, chat.persona || "you"),
+    }));
+    const context = { character: actor?.name, nickname: chat.character, characterId: chat.character_id, tags: actor?.tags.split(","), seed: id,
+      messageCount: messages.length, previous: books.length || ordered ? loreTiming(id) : undefined, trigger: "normal" };
+    const lore = activeLore(books, history, context);
+    const instructions = actor?.instructions ?? "";
+    const withoutExamples = card.mes_example ? instructions.replace("Example dialogue:\n" + card.mes_example, "") : instructions;
+    if (ordered && preset) {
+      const embedded = activeLore(withEmbeddedLore(card.character_book, []), history, context);
+      // Use the same enabled markers as generation. A blank next turn keeps the
+      // last saved user message from being forced in when history is disabled.
+      const turn = { role: "user" as const, content: "" };
+      const entries = arrangePreset(preset, [{role:"system",content:""}, ...history, turn], { ...settings, prefill:"", contextSize: Infinity },
+        card, withoutExamples, player?.description ?? "", "", expand, "send", undefined, options.bonus.examples, lore, embedded);
+      const historySet = new Set<object>(history);
+      tokens.includesHistory = !history.length || entries.some(entry => historySet.has(entry));
+      const profilePrompt = generation.prompts.find(item => item.id === connection.promptId);
+      if (profilePrompt) tokens.prompt += countTextTokens(expand(profilePrompt.content));
+      for (const entry of entries) if (!historySet.has(entry)) tokens.prompt += countTextTokens(entry.content);
+      for (const entry of embedded.at_depth) tokens.prompt += countTextTokens(expand(entry.content));
+    } else {
+      tokens.prompt += countTextTokens(expand(effectivePrompt(generation, connection.promptId)));
+      tokens.instructions += countTextTokens(expand(options.bonus.examples === "strip" ? withoutExamples : instructions));
+      if (player) tokens.persona = countTextTokens("Player persona: " + personaText({ name: player.name, description: expand(player.description) }));
+      for (const entry of [...lore.before_char, ...lore.after_char]) tokens.prompt += countTextTokens(expand(entry));
     }
+    for (const entry of lore.at_depth) tokens.prompt += countTextTokens(expand(entry.content));
   }
-  if (actor?.nickname) promptTokens += countTextTokens(chatNameInstruction(actor.name, actor.nickname));
   const background = database().prepare("SELECT version FROM chat_backgrounds WHERE id = ?").get(id);
   return {
     profileId, thinkingLevel, profilePreset: cfg.presets && cfg.selected === connection.presetName ? connection.presetName : "", activeProfileId: activeModelProfile(),
     provider: { id: providerId, name, model, thinking },
     profiles: savedModelProfiles().map(({ id, name, model, endpoint }) => ({ id, name, model, endpoint })),
-    options, generationDefaults, promptTokens, memoryStatus: memoryStatus(id),
+    options, generationDefaults, tokens, memoryStatus: status,
     background: background ? String(background.version) : null,
   };
 }
@@ -623,12 +638,16 @@ export function chooseChatPersona(id: string, personaId: string | null) {
   });
 }
 
-export function conversation(id: string): Conversation | null {
+export function conversation(id: string, includeMedia = true): Conversation | null {
   const db = database();
   const chat = db.prepare(chatQuery + " WHERE c.id = ?").get(id);
   if (!chat) return null;
   const revision = Number(db.prepare("SELECT revision FROM chat_options WHERE chat_id = ?").get(id)?.revision ?? 0);
-  const messages = db.prepare(`SELECT m.id, m.role, m.content, (SELECT url FROM message_media WHERE message_id=m.id) AS media, v.reasoning, v.edited, mp.name AS player_name, mp.persona_id AS player_id, pp.version AS player_portrait,
+  // The original attachment belongs to the first swipe. Other swipes keep their own images.
+  const media = includeMedia ? `CASE WHEN COALESCE(v.ordinal, 1) = 1
+    THEN (SELECT url FROM message_media WHERE message_id=m.id)
+    ELSE (SELECT url FROM alternate_media WHERE message_id=m.id AND ordinal=v.ordinal) END` : "NULL";
+  const messages = db.prepare(`SELECT m.id, m.role, m.content, ${media} AS media, v.reasoning, v.edited, mp.name AS player_name, mp.persona_id AS player_id, pp.version AS player_portrait,
     t.elapsed_ms, ov.position IS NOT NULL AS isOpening,
     COALESCE(ov.position, v.ordinal, 1) AS variant,
     CASE WHEN ov.position IS NOT NULL THEN (SELECT COUNT(*) FROM message_openings WHERE message_id = m.id)
@@ -895,11 +914,19 @@ function ensureMessageVariant(db: DatabaseSync, id: number, content: string) {
   db.prepare("INSERT OR IGNORE INTO message_variants VALUES (?, 1, ?, '', 0, 1)").run(id, content);
 }
 
-export function editChatMessage(chat: string, id: number, content: string) {
+export function editChatMessage(chat: string, id: number, content: string, media?: string | null) {
   transaction((db) => {
     const previous = getMessage(db, chat, id);
-    if (previous === content) return;
+    if (previous === content && media === undefined) return;
     ensureMessageVariant(db, id, previous);
+    if (media !== undefined) {
+      const ordinal = Number(db.prepare("SELECT ordinal FROM message_variants WHERE message_id=? AND active=1").get(id)?.ordinal);
+      if (ordinal === 1) {
+        if (media === null) db.prepare("DELETE FROM message_media WHERE message_id=?").run(id);
+        else db.prepare("INSERT OR REPLACE INTO message_media VALUES (?, ?)").run(id, media);
+      } else if (media === null) db.prepare("DELETE FROM alternate_media WHERE message_id=? AND ordinal=?").run(id, ordinal);
+      else db.prepare("INSERT OR REPLACE INTO alternate_media VALUES (?, ?, ?)").run(id, ordinal, media);
+    }
     updateMessageContent(db, id, content);
     db.prepare("UPDATE message_variants SET content = ?, edited = 1 WHERE message_id = ? AND active = 1").run(content, id);
     invalidateMemoriesFrom(db, chat, id);
@@ -947,6 +974,7 @@ export function forkChat(id: string, through: number) {
       db.prepare("INSERT INTO message_media SELECT ?,url FROM message_media WHERE message_id=?").run(copy.lastInsertRowid,message.id);
       db.prepare("INSERT INTO message_transfer_info SELECT ?,metadata FROM message_transfer_info WHERE message_id=?").run(copy.lastInsertRowid,message.id);
       copyVariants.run(copy.lastInsertRowid, message.id);
+      db.prepare("INSERT INTO alternate_media SELECT ?, ordinal, url FROM alternate_media WHERE message_id=?").run(copy.lastInsertRowid, message.id);
       db.prepare("INSERT INTO reply_thinking_times SELECT ?, ordinal, elapsed_ms FROM reply_thinking_times WHERE message_id = ?").run(copy.lastInsertRowid, message.id);
       db.prepare("INSERT INTO message_openings SELECT ?, position, variant_ordinal FROM message_openings WHERE message_id = ?").run(copy.lastInsertRowid, message.id);
       db.prepare("INSERT INTO lore_activations SELECT ?, ordinal, starts FROM lore_activations WHERE message_id = ?").run(copy.lastInsertRowid, message.id);

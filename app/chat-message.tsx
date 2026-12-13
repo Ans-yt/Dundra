@@ -16,6 +16,8 @@ import type { ThinkingFormats } from "../lib/chat-options";
 import { expandNames, splitThinking } from "../lib/chat-text";
 import { blockOpening, elementEnd, separateThoughtDetails } from "../lib/message-markup";
 import type { Message } from "../lib/types";
+import { useChatAttachment } from "./chat-attachment";
+import { attachmentKinds } from "../lib/attachment";
 import { Mark } from "./workspace";
 
 // Preserve only CSS text colors through sanitization, including legacy font tags.
@@ -158,7 +160,7 @@ function Thoughts({ text, phase, elapsed, since }: { text: string; phase?: Reply
 }
 
 type MessageActions = {
-  edit: (id: number, content: string) => Promise<boolean>;
+  edit: (id: number, content: string, media?: string | null) => Promise<boolean>;
   fork: (id: number) => void;
   delete: (id: number) => void;
   select: (id: number, variant: number) => void;
@@ -175,6 +177,12 @@ export const ChatMessage = memo(function ChatMessage({ message, speaker, charact
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [copyStatus, setCopyStatus] = useState("");
+  const attachment = useChatAttachment(attachmentKinds(false, false), locked, message.media);
+  useEffect(() => {
+    if (!copyStatus) return;
+    const timer = setTimeout(() => setCopyStatus(""), 2000);
+    return () => clearTimeout(timer);
+  }, [copyStatus]);
   const isPlayer = message.role === "user";
   const visibleContent = message.displayContent ?? message.content;
   const text = useMemo(() => {
@@ -196,25 +204,32 @@ export const ChatMessage = memo(function ChatMessage({ message, speaker, charact
     <div className="chat-message-avatar"><Mark name={speaker} id={portraitId} hasPortrait={hasPortrait} src={portrait} /></div>
     <div className="chat-message-main" data-streaming={!!(pending && !isPlayer && rendered.trim())}>
       <div className="chat-message-heading"><h2>{speaker}</h2>{message.edited && <small className="chat-edited">Edited</small>}</div>
-      {message.media && <div className="message-media">{message.media.startsWith("data:image/") ? <img src={message.media} alt="Attached image" /> : message.media.startsWith("data:audio/") ? <audio controls src={message.media}/> : <video controls src={message.media}/>}</div>}
+      {!editing && message.media && <div className="message-media">{message.media.startsWith("data:image/") ? <img src={message.media} alt="Attached image" /> : message.media.startsWith("data:audio/") ? <audio controls src={message.media}/> : <video controls src={message.media}/>}</div>}
       {(thoughts || phase) && <Thoughts text={expandNames(thoughts, character, player)} phase={phase} elapsed={message.thinkingMs} since={thinkingSince}/>}
       {editing && actions ? <form className="chat-edit-form" onSubmit={async (event) => {
         event.preventDefault();
-        if (!locked && draft.trim() && await actions.edit(message.id, draft)) setEditing(false);
+        if (!locked && !attachment.reading && (draft.trim() || attachment.url) && await actions.edit(message.id, draft, attachment.change)) {
+          setEditing(false);
+          attachment.reset();
+        }
       }}>
-        <textarea aria-label="Edit message text" value={draft} onChange={(event) => setDraft(event.target.value)}
+        {attachment.preview}
+        <textarea onPaste={attachment.paste} onKeyDown={event => {
+          if (event.key === "Escape" && !locked) { attachment.reset(); setEditing(false); }
+          if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) event.currentTarget.form?.requestSubmit();
+        }} aria-label="Edit message text" value={draft} onChange={(event) => setDraft(event.target.value)}
           rows={Math.min(12, Math.max(4, draft.split("\n").length + 1))} maxLength={2_000_000} disabled={locked} autoFocus />
         {colorfulEditing && <div className="chat-edit-preview" aria-label="Formatted preview"><MessageMarkdown content={expandNames(draft, character, player)} /></div>}
-        <div><button className="quiet" type="button" onClick={() => setEditing(false)} disabled={locked}>Cancel</button>
-          <button className="primary" disabled={locked || !draft.trim()}>Save message</button></div>
+        <div>{attachment.picker}<button className="quiet" type="button" onClick={() => { attachment.reset(); setEditing(false); }} disabled={locked}>Cancel</button>
+          <button className="primary" disabled={locked || attachment.reading || (!draft.trim() && !attachment.url)}>Save message</button></div>
       </form> : <>
         {rendered.trim() && <MessageMarkdown content={rendered} />}
         {pending && actions && !isPlayer && <p className="chat-variants" aria-label={`Reply ${variant} of ${count}`}>{variant} / {count}</p>}
         {actions && !pending && <div className="chat-message-controls">
           <button type="button" className="quiet" title="Edit message" aria-label={"Edit " + speaker + " message"} disabled={locked}
-            onClick={() => { setDraft(message.content); setEditing(true); }}><Pencil size={15} aria-hidden="true" /></button>
+            onClick={() => { attachment.reset(); setDraft(message.content); setEditing(true); }}><Pencil size={15} aria-hidden="true" /></button>
           <button type="button" className="quiet" title="Copy message" aria-label="Copy message" disabled={locked}
-            onClick={() => { navigator.clipboard.writeText(rendered).then(() => setCopyStatus("Copied."), () => setCopyStatus("Could not copy.")); }}>
+            onClick={() => { if (!navigator.clipboard) { setCopyStatus("Clipboard unavailable."); return; } navigator.clipboard.writeText(rendered).then(() => setCopyStatus("Copied."), () => setCopyStatus("Could not copy.")); }}>
             <Copy size={15} aria-hidden="true" /></button>
           <button type="button" className="quiet" title="Fork into new chat" aria-label="Fork into new chat" disabled={locked}
             onClick={() => actions.fork(message.id)}><GitFork size={15} aria-hidden="true" /></button>

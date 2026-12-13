@@ -47,7 +47,7 @@ export type ChatPreferences = {
   thinkingLevel: string;
   options: ChatOptions;
   generationDefaults: Record<GenerationNumber, number>;
-  promptTokens: number;
+  tokens: { instructions: number; prompt: number; memory: number; persona: number; ordered: boolean; includesHistory: boolean };
   background: string | null;
 };
 export type ChatSession = Conversation & { preferences: ChatPreferences };

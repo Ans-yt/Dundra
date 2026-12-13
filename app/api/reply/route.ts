@@ -3,7 +3,7 @@ import { applyRules, withScopedRules } from "../../../lib/regex-server";
 import { presetSettings } from "../../../lib/tavern";
 import { activeLore } from "../../../lib/lore-activation";
 import { withEmbeddedLore } from "../../../lib/lorebook";
-import { attachmentKinds } from "../../../lib/attachment";
+import { attachmentKinds, validAttachment } from "../../../lib/attachment";
 import { arrangePreset } from "../../../lib/preset-prompt";
 import { beginMemorySummary, connectionAdvanced, originalFields, loreTiming, character, linkedChatLorebooks, chatModelConnection, chatOptions, conversation, finishReply, generationConfig, memoryStatus, persona, type ReplyAction } from "../../../lib/store";
 import { errorDiagnostic, failure, field, fields, RequestError } from "../../../lib/http";
@@ -42,8 +42,7 @@ export async function POST(request: Request) {
     const preset = cfg.enabled && cfg.presets ? cfg.library.find(p=>p.name===cfg.selected)?.preset : undefined;
     const media = typeof body.media === "string" ? body.media : "";
     if (media) {
-      const head=media.slice(0,media.indexOf(","));
-      if (mode!=="send" || !attachmentKinds(cfg.enabled && cfg.audio,cfg.enabled && cfg.video).some(t=>head==="data:"+t+";base64") || media.length>11_185_000 || !/^[A-Za-z0-9+/]+=*$/.test(media.slice(head.length+1))) throw new RequestError("Unsupported attachment or file over 8 MiB.");
+      if (mode !== "send" || !validAttachment(media, attachmentKinds(cfg.enabled && cfg.audio, cfg.enabled && cfg.video))) throw new RequestError("Unsupported attachment or file over 8 MiB.");
     }
     const rule = (s:string,p:number,stage:"save"|"prompt",depth=0) => applyRules(cfg,s,p,stage,depth,player?.name || "you",chatName);
     const action: ReplyAction | undefined = mode === "impersonate" ? undefined : mode === "send" ? { mode, media, input: rule(field(body, "message", 8_000, !media),1,"save") } : { mode, messageId: target.id };
@@ -123,7 +122,7 @@ export async function POST(request: Request) {
     }
     prompt = prompt.map(message => message.role === "assistant"
       ? { ...message, content: stripAssistantThoughts(message.content, options.formats) } : message)
-      .filter(message => message.role !== "assistant" || message.content.trim());
+      .filter(message => message.role !== "assistant" || message.media || message.content.trim());
     if (imageNotes) {
       const user = prompt.findLast(message => message.role === "user" && !message.example);
       if (user) {

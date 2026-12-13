@@ -60,7 +60,7 @@ export function AdvancedMemory({ preferences, locked, error, close, save, summar
         <section className="memory-settings-section">
           <SettingsSwitch label="Automatic summaries" checked={draft.enabled} disabled={locked} onChange={enabled => change({ enabled })} />
           <div className="memory-cadence">
-            <label htmlFor="memory-every">Summarize every</label>
+            <label htmlFor="memory-every">Every</label>
             <input id="memory-every" type="number" required {...memoryLimits.every} value={draft.every || ""} disabled={locked}
               onChange={event => change({ every: event.target.valueAsNumber })} />
             <span>new messages</span>
@@ -79,7 +79,7 @@ export function AdvancedMemory({ preferences, locked, error, close, save, summar
             <button type="button" className="secondary" disabled={locked || draft.templates.length >= 24} onClick={() => {
               const id = crypto.randomUUID();
               change({ templateId: id, templates: [...draft.templates, { id, name: "New prompt", prompt: template.prompt }] });
-            }}><Plus size={15} /> New prompt</button>
+            }}><Plus size={15} /> New</button>
           </div>
           <div className="chat-number-grid">
             <label>Template<select value={template.id} disabled={locked} onChange={event => change({ templateId: event.target.value })}>
@@ -109,7 +109,7 @@ export function AdvancedMemory({ preferences, locked, error, close, save, summar
       <footer className="preset-dialog-actions">
         {saveError ? <AppAlert tone="warning" message={saveError} /> : error && <AppAlert {...error} />}
         <button type="button" className="quiet" onClick={close}>Cancel</button>
-        <button className="primary" disabled={locked}>Save automatic memory</button>
+        <button className="primary" disabled={locked}>Save memory</button>
       </footer>
     </form>
   </PresetDialog>;
