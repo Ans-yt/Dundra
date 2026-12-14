@@ -5,7 +5,7 @@ import type { ChatBonus } from "./chat-bonus";
 
 type PromptMessage = {role:"user"|"assistant"|"system";content:string;media?: string | string[]; example?: boolean };
 
-export function buildPrompt(system: string, history: Message[], input: string | null, settings: GenerationSettings, media?: string,
+export function buildPrompt(system: string, history: Message[], input: string | null, settings: GenerationSettings, media?: Message['media'],
   examples?: { text: string; behavior: ChatBonus["examples"] }) {
   const messages: PromptMessage[] = [{ role: "system", content: [settings.globalPrompt, system].filter(Boolean).join("\n\n") }];
   const initialInstruction = messages[0].content;

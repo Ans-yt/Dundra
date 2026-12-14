@@ -6,12 +6,12 @@ import type { Problem } from "../lib/diagnostics";
 import { ArrowLeft, ArrowUp, Cpu, Settings2, Square } from "lucide-react";
 import type { ChatSession, Persona } from "../lib/types";
 import { chatHistoryText, expandNames } from "../lib/chat-text";
-import { LoreLinks } from "./lorebooks";
+import { RememberMessage, LoreLinks } from "./lorebooks";
 import { ThinkingPicker } from "./thinking-picker";
 import { ChatSettings, chatTextStyle, type ChatSettingsChange, type ChatViewPreview } from "./chat-settings";
-import { attachmentKinds } from "../lib/attachment";
+import { attachmentKinds, type Media } from "../lib/attachment";
 import type { Advanced } from "../lib/tavern";
-import { useChatAttachment } from "./chat-attachment";
+import { useChatAttachment, type DraftFile } from "./chat-attachment";
 import { Pencil, UserPen } from "lucide-react";
 import { ChatMessage } from "./chat-message";
 import { mediaUrl } from "./media";
@@ -22,13 +22,14 @@ import { ChatTransfer } from "./chat-transfer";
 
 export type ReplyMode = "impersonate" | "send" | "continue" | "alternate";
 export type ReplyPhase = "waiting" | "thinking" | "answering";
-export type ReplyPreview = { baseCount: number; phase: ReplyPhase; thinkingMs?: number; thinkingSince?: number; text: string; reasoning: string; mode: ReplyMode; input: string; messageId?: number; media?: string; display?: string };
+export type ReplyPreview = { baseCount: number; phase: ReplyPhase; thinkingMs?: number; thinkingSince?: number; text: string; reasoning: string; mode: ReplyMode; input: string; messageId?: number; media?: Media; display?: string };
 
 type ChatWorkspaceProps = {
   session: ChatSession;
   advanced: Advanced;
   personas: Persona[];
   draft: string;
+  mediaDrafts: Map<string, DraftFile[]>;
   preview: ReplyPreview | null;
   locked: boolean;
   error: Problem | null;
@@ -43,19 +44,20 @@ type ChatWorkspaceProps = {
   onModelsChanged: (model: string | null) => Promise<boolean>;
   onThinking: (level: string) => void;
   onSettings: (changes: ChatSettingsChange) => Promise<boolean>;
-  onSummarize: () => Promise<boolean>;
-  onEdit: (id: number, content: string, media?: string | null) => Promise<boolean>;
+  onSummarize: import("../lib/auto-memory").Summarize;
+  onEdit: (id: number, content: string, media?: Media | null) => Promise<boolean>;
   onVariant: (id: number, variant: number) => void;
   onFork: (id: number) => void;
   onDraft: (value: string) => void;
-  onReply: (mode: ReplyMode, messageId?: number, media?:string) => Promise<boolean | undefined>;
+  onReply: (mode: ReplyMode, messageId?: number, media?: Media) => Promise<boolean | undefined>;
   onStop: () => void;
 };
 
-export function ChatWorkspace({ session, advanced, personas, draft, preview, locked, error, onDismissError, onBack, onImport, onRename, onDelete, onDeleteFrom,
+export function ChatWorkspace({ session, advanced, personas, draft, mediaDrafts, preview, locked, error, onDismissError, onBack, onImport, onRename, onDelete, onDeleteFrom,
   onPersona, onSavePersona, onModelsChanged, onThinking, onSettings, onSummarize, onEdit, onVariant, onFork, onDraft, onReply, onStop }: ChatWorkspaceProps) {
   const { chat, messages, preferences } = session;
   const { provider } = preferences;
+  const [discard, setDiscard] = useState<"settings" | "chat" | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
   const [drawerWidth, setDrawerWidth] = useState(440);
   const [deleteTarget, setDeleteTarget] = useState<number | null>(null);
@@ -92,11 +94,12 @@ export function ChatWorkspace({ session, advanced, personas, draft, preview, loc
   ];
   const totalTokens = historyTokens === null ? null : breakdown.reduce((sum, row) => sum + (row.value ?? 0), 0);
   const subtitle = [chat.title !== chat.character ? chat.character : "", chat.persona ? "as " + chat.persona : ""].filter(Boolean).join(" · ");
-  const allowed = attachmentKinds(advanced.enabled && advanced.audio, advanced.enabled && advanced.video);
-  const attachment = useChatAttachment(allowed, locked);
-  const canSend = Boolean(provider.model && !locked && !attachment.reading && (draft.trim() || attachment.url));
+  const allowed = useMemo(() => attachmentKinds(advanced.enabled && advanced.audio, advanced.enabled && advanced.video),
+    [advanced.enabled, advanced.audio, advanced.video]);
+  const attachment = useChatAttachment(allowed, locked, undefined, { key: chat.id, values: mediaDrafts });
+  const canSend = Boolean(provider.model && !locked && !attachment.reading && (draft.trim() || (bonus.inlineMedia && attachment.urls)));
   async function send() {
-    if (canSend && await onReply("send", undefined, attachment.url)) attachment.reset();
+    if (canSend && await onReply("send", undefined, attachment.urls)) attachment.reset();
   }
   const transcript = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLFormElement>(null);
@@ -105,14 +108,32 @@ export function ChatWorkspace({ session, advanced, personas, draft, preview, loc
   const wasGenerating = useRef(false);
   const mounted = useRef(false);
   const menu = useRef<HTMLDetailsElement>(null);
-  const actions = { edit: onEdit, select: onVariant, fork: onFork, delete: setDeleteTarget, generate: (id: number, mode: "continue" | "alternate") => onReply(mode, id) };
-  const shared = { character: chat.character, player, formats: preferences.options.formats, hasModel: Boolean(provider.model),
+  // Keep old rows memoized while drafts and streaming deltas update the workspace.
+  const [memoryText, setMemoryText] = useState("");
+  const memoryBook = preferences.options.autoMemory.book ? preferences.memoryStatus.bookId : null;
+  const handlers = useRef({ onEdit, onVariant, onFork, onReply });
+  useLayoutEffect(() => { handlers.current = { onEdit, onVariant, onFork, onReply }; });
+  const actions = useMemo(() => ({
+    edit: (...args: Parameters<typeof onEdit>) => handlers.current.onEdit(...args),
+    select: (...args: Parameters<typeof onVariant>) => handlers.current.onVariant(...args),
+    fork: (id: number) => handlers.current.onFork(id),
+    delete: setDeleteTarget,
+    remember: memoryBook ? setMemoryText : undefined,
+    generate: (id: number, mode: "continue" | "alternate") => handlers.current.onReply(mode, id),
+  }), [memoryBook]);
+  const shared = { allowed, character: chat.character, player, formats: preferences.options.formats, hasModel: Boolean(provider.model),
     locked, colorfulEditing: view.colorfulEditing, imageSwipe: bonus.imageSwipe };
   const characterAvatar = { speaker: chat.character, portraitId: chat.character_id, hasPortrait: chat.hasPortrait };
   const playerAvatar = { speaker: player, portrait: chat.persona_id && chat.personaPortrait ? mediaUrl("persona", chat.persona_id, chat.personaPortrait) : undefined };
 
-  function closeSettings() {
+  function closeSettings(leave = false, force = false) {
     if (!menu.current) return;
+    if (!force && menu.current.querySelector('.chat-settings-drawer[data-unsaved="true"]')) {
+      setDiscard(leave ? "chat" : "settings");
+      return;
+    }
+    setDiscard(null);
+    if (leave) { onBack(); return; }
     menu.current.open = false;
     menu.current.querySelector("summary")?.focus();
   }
@@ -175,7 +196,7 @@ export function ChatWorkspace({ session, advanced, personas, draft, preview, loc
     if (!panelOpen) return;
     const closeOutside = (event: PointerEvent) => {
       const settings = menu.current?.querySelector(".chat-settings-drawer");
-      if (settings?.hasAttribute("data-dock")) return;
+      if (settings?.hasAttribute("data-dock") || settings?.getAttribute("data-unsaved") === "true") return;
       if (menu.current && event.target instanceof Node && !menu.current.contains(event.target)) menu.current.open = false;
     };
     document.addEventListener("pointerdown", closeOutside);
@@ -188,7 +209,7 @@ export function ChatWorkspace({ session, advanced, personas, draft, preview, loc
       style={{ opacity: view.opacity / 100, filter: `blur(${view.blur / 3}px)` }} /></div>}
     <header className="chat-topbar">
       <div className="chat-topbar-inner">
-        <button type="button" className="quiet chat-back" disabled={locked} onClick={onBack} aria-label="Back to chats">
+        <button type="button" className="quiet chat-back" disabled={locked} onClick={() => closeSettings(true)} aria-label="Back to chats">
           <ArrowLeft size={17} aria-hidden="true" /> <span>Chats</span>
         </button>
         <div className="chat-heading">
@@ -198,7 +219,7 @@ export function ChatWorkspace({ session, advanced, personas, draft, preview, loc
           {subtitle && <p>{subtitle}</p>}
         </div>
         <div className="chat-provider">
-          <LoreLinks scope="chat" id={chat.id} contextKey={JSON.stringify([chat.persona_id, preferences.options.autoMemory.book, preferences.memoryStatus.bookId])} disabled={locked} />
+          <LoreLinks scope="chat" warning={preferences.loreWarning} draft={draft} matches={preferences.loreMatches} id={chat.id} contextKey={JSON.stringify([chat.persona_id, preferences.options.autoMemory.book, preferences.memoryStatus.bookId])} disabled={locked} />
           {provider.model && <span className="chat-provider-name" title={provider.name + " · " + provider.model}><Cpu size={14} aria-hidden="true" /><span>{provider.name}</span></span>}
           <details className="chat-provider-menu" ref={menu} onToggle={(event) => {
             setPanelOpen(event.currentTarget.open);
@@ -208,8 +229,10 @@ export function ChatWorkspace({ session, advanced, personas, draft, preview, loc
               closeSettings();
             }
           }}>
-            <summary className="quiet" aria-label="Chat settings" title="Chat settings"><Settings2 size={20} aria-hidden="true" /></summary>
-            {panelOpen && <ChatSettings preferences={preferences} advanced={advanced} chatId={chat.id} locked={locked} error={error} onClose={closeSettings}
+            <summary className="quiet" onClick={event => {
+              if (menu.current?.open) { event.preventDefault(); closeSettings(); }
+            }} aria-label="Chat settings" title="Chat settings"><Settings2 size={20} aria-hidden="true" /></summary>
+            {panelOpen && <ChatSettings preferences={preferences} advanced={advanced} chatId={chat.id} locked={locked} error={error} onClose={() => closeSettings()}
               onModelsChanged={onModelsChanged} onSave={onSettings} onSummarize={onSummarize} onPreview={setVisual} width={drawerWidth} onWidth={setDrawerWidth} />}
           </details>
           <button className="chat-total-count" type="button" onClick={() => setShowTokens(true)} title="View token breakdown">
@@ -272,8 +295,10 @@ export function ChatWorkspace({ session, advanced, personas, draft, preview, loc
         }}>Set up a model to chat</button>}
         <span className="chat-history-count">History <TokenCount value={historyTokens} label="Chat history" /></span>
       </div>
-      <form className="chat-composer" ref={composer} onSubmit={(event) => { event.preventDefault(); void send(); }}>
+      <form {...attachment.drop} className="chat-composer" ref={composer} onSubmit={(event) => { event.preventDefault(); void send(); }}>
         {preview?.mode !== "send" && attachment.preview}
+        {preview?.mode !== "send" && attachment.urls && !bonus.inlineMedia &&
+          <small className="local-media-hint">Only you can see these files. Turn on “Send inline media” in Bonus to share them with the model.</small>}
         <textarea onPaste={attachment.paste} ref={input} aria-label="Your message" placeholder="Enter to send · Shift+Enter for a new line" rows={1} maxLength={8000}
           readOnly={locked} value={draft} onChange={(event) => onDraft(event.target.value)} onKeyDown={(event) => {
             if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -287,7 +312,7 @@ export function ChatWorkspace({ session, advanced, personas, draft, preview, loc
             <ChatTransfer chatId={chat.id} locked={locked} onImport={onImport} />
           </div>
           <div className="chat-send-tools">
-            {provider.model && <button type="button" className="quiet" title="Draft a message as your persona" aria-label="Impersonate persona" disabled={locked || !!draft.trim() || !!attachment.url} onClick={() => void onReply("impersonate")}><UserPen size={16} /></button>}
+            {provider.model && <button type="button" className="quiet" title="Draft a message as your persona" aria-label="Impersonate persona" disabled={locked || !!draft.trim() || !!attachment.urls} onClick={() => void onReply("impersonate")}><UserPen size={16} /></button>}
             {attachment.picker}
             {provider.model && provider.thinking.enabled && <ThinkingPicker key={provider.id} model={provider.model}
               levels={provider.thinking.levels} value={preferences.thinkingLevel} disabled={locked} change={onThinking}/>}
@@ -297,6 +322,14 @@ export function ChatWorkspace({ session, advanced, personas, draft, preview, loc
         </div>
       </form>
     </div>
+    {discard && <PresetDialog compact title="Discard chat settings?" close={() => setDiscard(null)}>
+      <p className="dialog-message">You have unsaved changes in this chat’s settings.</p>
+      <footer className="preset-dialog-actions">
+        <button type="button" className="secondary" onClick={() => setDiscard(null)}>Keep editing</button>
+        <button type="button" className="quiet danger" onClick={() => closeSettings(discard === "chat", true)}>Discard</button>
+      </footer>
+    </PresetDialog>}
+    {memoryText && memoryBook && <RememberMessage chatId={chat.id} content={memoryText} close={() => setMemoryText("")} />}
     {rename !== null && <PresetDialog compact title="Manage chat" close={() => { if (!locked) setRename(null); }}>
       <form className="form new-chat-form" onSubmit={async event => {
         event.preventDefault();

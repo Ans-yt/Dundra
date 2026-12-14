@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ArrowLeft, Pencil, Plus } from "lucide-react";
+import { ArrowLeft, LayoutGrid, List, Pencil, Plus, X } from "lucide-react";
 import { AppAlert } from "./alerts";
 import { readResponse as read } from "./request";
 import { DiagnosticError, networkProblem, type Problem } from "../lib/diagnostics";
@@ -19,6 +19,8 @@ import { ImagePicker, mediaUrl } from "./media";
 import { PresetDialog } from "./preset-dialog";
 import { TokenCount, useTokenCounter } from "./token-count";
 import { chatImportBody } from "./chat-transfer";
+import type { Media } from "../lib/attachment";
+import type { DraftFile } from "./chat-attachment";
 import type { MemoryStatus } from "../lib/auto-memory";
 
 const navigation = [
@@ -64,6 +66,7 @@ function Workspace() {
   const [dirty, setDirty] = useState(false);
   const [leaveFor, setLeaveFor] = useState<Tab | null>(null);
   const [deleting, setDeleting] = useState<Chat | null>(null);
+  const mediaDrafts = useRef(new Map<string, DraftFile[]>());
   const drafts = useRef(new Map<string, string>());
   useEffect(() => {
     if (!dirty) return;
@@ -79,6 +82,19 @@ function Workspace() {
   const [openChat, setOpenChat] = useState<ChatSession | null>(null);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("");
+  const [list, setList] = useState(false);
+  const [libraryOrder, setLibraryOrder] = useState("name");
+  useEffect(() => {
+    try {
+      const prefs = JSON.parse(localStorage.getItem("dundra.library") || "{}");
+      setList(prefs.list === true);
+      if (["name", "recent", "messages"].includes(prefs.order)) setLibraryOrder(prefs.order);
+    } catch { /* The library works with in-memory preferences when storage is disabled. */ }
+  }, []);
+  function libraryView(list: boolean, order: string) {
+    setList(list); setLibraryOrder(order);
+    try { localStorage.setItem("dundra.library", JSON.stringify({ list, order })); } catch {}
+  }
   const [draft, setDraft] = useState("");
   const [preview, setPreview] = useState<ReplyPreview | null>(null);
   const [loading, setLoading] = useState(true);
@@ -128,20 +144,27 @@ function Workspace() {
     if (!openChatId || !memoryRunning) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
+    let failures = 0;
     async function refreshMemory() {
       try {
         const status = await read<MemoryStatus>(await fetch("/api/library?memory=" + encodeURIComponent(openChatId!),
           { signal: controller.signal, cache: "no-store" }));
+        failures = 0;
+        if (controller.signal.aborted) return;
         if (status.running) timer = setTimeout(refreshMemory, 1500);
         else window.dispatchEvent(new Event("lorebooks-change"));
-      } catch { /* Reloading the chat also refreshes memory status. */ }
+      } catch (cause) {
+        if (controller.signal.aborted) return;
+        if (++failures <= 3) timer = setTimeout(refreshMemory, 2000 * failures);
+        else setError(networkProblem(cause, "Refresh memory"));
+      }
     }
     timer = setTimeout(refreshMemory, 1500);
     return () => { controller.abort(); clearTimeout(timer); };
   }, [openChatId, memoryRunning]);
 
   function visit(next: Tab, discard = false) {
-    if (editor && dirty && !discard) {
+    if (dirty && !discard && (editor || next !== tab)) {
       setLeaveFor(next);
       return;
     }
@@ -227,13 +250,14 @@ function Workspace() {
       <button className="secondary danger" disabled={pending} onClick={() => void action(async () => {
         setData(await read<Library>(await post("/api/library", { action: "delete-chat", id: deleting.id })));
         drafts.current.delete(deleting.id);
+        mediaDrafts.current.delete(deleting.id);
         setDeleting(null);
         if (openChat?.chat.id === deleting.id) visit("Chats");
       })}>Delete chat</button>
     </footer>
   </PresetDialog>;
 
-  async function reply(mode: ReplyMode, messageId?: number, media?: string) {
+  async function reply(mode: ReplyMode, messageId?: number, media?: Media) {
     if (!openChat?.preferences.provider.model || pending || abort.current || (mode === "send" && !draft.trim() && !media)) return false;
     const id = openChat.chat.id;
     const submitted = mode === "send" ? draft : "";
@@ -313,6 +337,7 @@ function Workspace() {
       return true;
     } catch (e) {
       if (!controller.signal.aborted) setError(networkProblem(e, "Model reply"));
+      return saved;
     } finally {
       clearTimeout(frame);
       if (mode === "send" && !saved) setDraft(submitted);
@@ -339,7 +364,7 @@ function Workspace() {
         applySession(saved);
       });
     }
-    return <>{deleteDialog}<ChatWorkspace key={chat.id} session={openChat} advanced={advanced} personas={data.personas} draft={draft} preview={preview} locked={locked} error={error} onDismissError={() => setError(null)}
+    return <>{deleteDialog}<ChatWorkspace key={chat.id} session={openChat} mediaDrafts={mediaDrafts.current} advanced={advanced} personas={data.personas} draft={draft} preview={preview} locked={locked} error={error} onDismissError={() => setError(null)}
       onBack={() => visit("Chats")}
       onImport={file => void action(async () => {
         const body = await chatImportBody(file, chat.character_id);
@@ -365,7 +390,7 @@ function Workspace() {
       })}
       onThinking={(level) => void updatePreference({ action: "chat-thinking", profileId: preferences.provider.id, level })}
       onSettings={(changes) => changes.profileId !== undefined ? updateMessage({ action: "chat-profile", profileId: changes.profileId, includeMessages: true }) : updatePreference({ ...changes, action: "chat-options" })}
-      onSummarize={() => updatePreference({ action: "summarize-chat" })}
+      onSummarize={revision => updatePreference(revision ? { ...revision, action: "revise-summary" } : { action: "summarize-chat" })}
       onEdit={(messageId, content, media) => updateMessage({ action: "edit-message", messageId, content, media })}
       onVariant={(messageId, variant) => void updateMessage({ action: "select-variant", messageId, variant })}
       onFork={(messageId) => void action(async () => {
@@ -380,12 +405,20 @@ function Workspace() {
   function chooseCharacter(item: Character) {
     setSelected(item);
   }
+  const latest = new Map<string, Chat>();
+  const volume = new Map<string, number>();
+  for (const chat of data.chats) {
+    if (!latest.has(chat.character_id)) latest.set(chat.character_id, chat);
+    volume.set(chat.character_id, (volume.get(chat.character_id) ?? 0) + chat.message_count);
+  }
   const tags = [...new Set(data.characters.flatMap((item) => item.tags.split(",").map((value) => value.trim()).filter(Boolean)))].sort();
   const query = search.trim().toLowerCase();
   const characters = data.characters.filter((item) =>
-    [item.name, item.description, item.tags].join(" ").toLowerCase().includes(query)
+    [item.name, item.description, item.tags, item.creator].join(" ").toLowerCase().includes(query)
     && (!filter || item.tags.split(",").some((value) => value.trim() === filter)));
 
+  if (libraryOrder === "recent") characters.sort((a,b) => (latest.get(b.id)?.updated || "").localeCompare(latest.get(a.id)?.updated || ""));
+  if (libraryOrder === "messages") characters.sort((a,b) => (volume.get(b.id) ?? 0) - (volume.get(a.id) ?? 0));
   return <div className="shell">
     <header className="masthead">
       <button className="brand" disabled={locked} onClick={() => visit("Library")}><NavigationIcon name="brand" /> Dundra</button>
@@ -402,7 +435,7 @@ function Workspace() {
     <main id="workspace">
       {deleteDialog}
       {leaveFor && <PresetDialog compact title="Discard changes?" close={() => setLeaveFor(null)}>
-        <p className="dialog-message">Your edits to this {editor?.kind} haven’t been saved.</p>
+        <p className="dialog-message">Your edits to this {editor?.kind ?? "lorebook"} haven’t been saved.</p>
         <footer className="preset-dialog-actions">
           <button type="button" className="quiet" onClick={() => setLeaveFor(null)}>Keep editing</button>
           <button type="button" className="secondary danger" onClick={() => visit(leaveFor, true)}>Discard</button>
@@ -439,7 +472,7 @@ function Workspace() {
 
       {!loading && !editor && tab === "Library" && <section className="library-page">
         <ContinueShelf chats={data.chats} open={resumeChat} disabled={pending} />
-        <header className="section-head"><div><h1>Character library</h1><p>{data.characters.length} {data.characters.length === 1 ? "character" : "characters"} in your library</p></div>
+        <header className="section-head"><div><h1>Character library</h1><p aria-live="polite">{(query || filter) && characters.length + " of "}{data.characters.length} {data.characters.length === 1 ? "character" : "characters"} in your library</p></div>
           <button className="primary" disabled={pending} onClick={() => setEditor({ kind: "character" })}><Plus size={18} /> New character</button>
         </header>
         <div className="toolbar">
@@ -447,21 +480,33 @@ function Workspace() {
           <select aria-label="Filter by tag" value={filter} onChange={(e) => setFilter(e.target.value)}>
             <option value="">All tags</option>{tags.map((tag) => <option key={tag}>{tag}</option>)}
           </select>
+          {(filter || query) && <button className="quiet clear-library" type="button" onClick={() => { setSearch(""); setFilter(""); }}><X size={15}/> Clear</button>}
+          <div className="library-view">
+            <select aria-label="Sort characters" value={libraryOrder} onChange={event => libraryView(list, event.target.value)}>
+              <option value="name">Name A–Z</option><option value="recent">Recent chats</option><option value="messages">Most messages</option>
+            </select>
+            <div role="group" aria-label="Library layout">
+              <button type="button" aria-label="Card view" title="Card view" aria-pressed={!list} onClick={() => libraryView(false, libraryOrder)}><LayoutGrid size={16}/></button>
+              <button type="button" aria-label="List view" title="List view" aria-pressed={list} onClick={() => libraryView(true, libraryOrder)}><List size={18}/></button>
+            </div>
+          </div>
         </div>
-        <div className="library-grid">{characters.map((item) => {
+        <div className={list ? "library-list" : "library-grid"}>{characters.map((item) => {
+          const recent = latest.get(item.id);
           const cardTags = item.tags.split(",").map((tag) => tag.trim()).filter(Boolean);
           return <article className="character-card" key={item.id}>
           <Mark id={item.id} name={item.name} hasPortrait={item.hasPortrait} cover />
           <div className="card-body">
-            <h2 className="card-name">{item.name}</h2>
+            <h2 className="card-name" title={item.name}>{item.name}</h2>
               <CardTokens item={item} />
             <p className="card-summary">{item.description || "No description yet."}</p>
             {item.creator && <p className="card-creator" title={item.creator}>by {item.creator}</p>}
             {cardTags.length > 0 && <div className="tags compact-tags">
-              {cardTags.slice(0, 4).map((tag, index) => <span key={index} title={tag}>{tag}</span>)}
+              {cardTags.slice(0, 4).map((tag, index) => <button key={index} type="button" aria-pressed={filter === tag} title={"Filter by " + tag} onClick={() => setFilter(filter === tag ? "" : tag)}>{tag}</button>)}
               {cardTags.length > 4 && <span title={cardTags.slice(4).join(", ")}>+{cardTags.length - 4}</span>}
             </div>}
             <div className="card-actions">
+              {list && recent && <button className="quiet resume-character" disabled={pending} title={recent.title} onClick={() => resumeChat(recent.id)}>Resume</button>}
               <button className="secondary" disabled={pending} onClick={() => chooseCharacter(item)}>New chat</button>
               <button className="quiet" disabled={pending} onClick={() => setEditor({ kind: "character", item })} title="Edit character" aria-label={"Edit " + item.name}><Pencil size={16} aria-hidden="true" /></button>
             </div>
@@ -485,7 +530,7 @@ function Workspace() {
         create={() => { setPortraitChoice(undefined); setEditor({ kind: "persona" }); }} disabled={pending}
         save={(persona) => action(async () => setData(await read<Library>(await post("/api/library", { ...persona, action: "save-persona" }))))} />}
 
-      {!loading && tab === "Settings" && <SettingsView advanced={advanced} onSaved={(model) => setData((value) => ({ ...value, model }))} />}
+      {!loading && tab === "Settings" && <SettingsView onDirty={setDirty} advanced={advanced} onSaved={(model) => setData((value) => ({ ...value, model }))} />}
     </main>
   </div>;
 }

@@ -6,7 +6,7 @@ import { TokenCount, useTokenCounter } from "./token-count";
 import { loreImageBytes, loreImageLimit, type LoreEntry } from "../lib/lorebook";
 
 type Props = { entry: LoreEntry; depth: number; imagesEnabled?: boolean; onReading: (reading: boolean) => void; change: (patch: Partial<LoreEntry>) => void };
-type Flag = "enabled" | "constant" | "selective" | "case_sensitive" | "match_whole_words" | "useGroupScoring" |
+type Flag = "constant" | "selective" | "case_sensitive" | "match_whole_words" | "useGroupScoring" |
   "groupOverride" | "excludeRecursion" | "preventRecursion" | "ignoreBudget" | "excludeCharacters";
 const triggers = ["normal", "continue", "swipe", "regenerate", "impersonate", "quiet"];
 
@@ -21,8 +21,8 @@ export function LoreEntryFields({ entry, depth, imagesEnabled, change, onReading
       onChange={e => change({ [key]: e.target.value === "" ? key === "scanDepth" ? undefined : fallback : Math.min(max, Math.max(min, Math.trunc(e.target.valueAsNumber || 0))) })}/></label>;
   }
   function keywords(key: "keys" | "secondary_keys" | "characters" | "tags", label: string) {
-    if (key === "keys" || key === "secondary_keys") return <label>{label}<textarea rows={2} defaultValue={entry[key].join("\n")} placeholder="One word or /pattern/flags per line" onBlur={e => change({ [key]: e.target.value.split("\n").map(value => value.trim()).filter(Boolean) })} /></label>;
-    return <label>{label}<input defaultValue={entry[key]?.join(", ") ?? ""} placeholder="Comma-separated" onBlur={e =>
+    if (key === "keys" || key === "secondary_keys") return <label>{label}<textarea rows={2} defaultValue={entry[key].join("\n")} placeholder="One word or /pattern/flags per line" onChange={e => change({ [key]: e.target.value.split("\n").map(value => value.trim()).filter(Boolean) })} /></label>;
+    return <label>{label}<input defaultValue={entry[key]?.join(", ") ?? ""} placeholder="Comma-separated" onChange={e =>
       change({ [key]: e.target.value.split(/[,\n]/).map(word => word.trim()).filter(Boolean) })}/></label>;
   }
   return <>
@@ -30,8 +30,13 @@ export function LoreEntryFields({ entry, depth, imagesEnabled, change, onReading
     <label><span className="lore-content-label">Entry content<TokenCount value={tokens} label="Entry content"/></span>
       <textarea rows={5} maxLength={20000} value={entry.content} onChange={e => change({ content: e.target.value })}/></label>
     {imagesEnabled && <LoreEntryImages images={entry.images ?? []} change={images => change({ images })} onReading={onReading} />}
-    <div className="lore-fields">{keywords("keys", "Activation keys")}{keywords("secondary_keys", "Secondary keys")}</div>
-    <div className="lore-flags">{toggle("enabled", "Enabled")}{toggle("constant", "Always active")}{toggle("selective", "Require a secondary key")}</div>
+    <div className="lore-fields lore-key-fields">{keywords("keys", "Activation keys")}{keywords("secondary_keys", "Secondary keys")}</div>
+    <div className="lore-flags">{toggle("constant", "Always active")}{toggle("selective", "Use secondary keys")}</div>
+    {entry.selective && <label>Secondary key rule<select value={entry.selectiveLogic ?? 0} onChange={e => change({ selectiveLogic: Number(e.target.value) })}>
+      <option value={0}>Match any</option><option value={3}>Match all</option><option value={2}>Match none</option><option value={1}>At least one absent</option>
+    </select></label>}
+    {!entry.constant && !entry.keys.length && <small className="key-hint">Add a key or choose Always active so this entry can appear in chat.</small>}
+    {entry.selective && !entry.secondary_keys.length && <small className="key-hint">The secondary rule starts when you add a secondary key.</small>}
     <details className="lore-section"><summary>Matching and placement</summary><div>
       <div className="lore-fields">{number("scanDepth", "Scan depth", depth, 0, 100)}{number("insertion_order", "Insertion order", 100, -10000)}</div>
       <label>Position<select value={entry.position} onChange={e => change({ position: e.target.value as LoreEntry["position"] })}>
@@ -41,6 +46,7 @@ export function LoreEntryFields({ entry, depth, imagesEnabled, change, onReading
       <div className="lore-flags">{toggle("case_sensitive", "Case-sensitive")}{toggle("match_whole_words", "Whole words only")}{toggle("ignoreBudget", "Ignore lorebook budget")}</div>
     </div></details>
     <details className="lore-section"><summary>Recursion and groups</summary><div>
+      <small>Active entries can trigger other entries. Use a group to let only one of several matches appear.</small>
       <div className="lore-flags">{toggle("excludeRecursion", "Non-recursable")}{toggle("preventRecursion", "Prevent further recursion")}</div>
       <label>Delay until recursion<input type="number" min={0} max={100} value={Number(entry.delayUntilRecursion || 0)}
         onChange={e => change({ delayUntilRecursion: Math.max(0, Math.min(100, Math.trunc(e.target.valueAsNumber || 0))) })}/><small>0 allows the first scan. 1 waits for the first recursive scan.</small></label>
@@ -50,7 +56,7 @@ export function LoreEntryFields({ entry, depth, imagesEnabled, change, onReading
     </div></details>
     <details className="lore-section"><summary>Timing and filters</summary><div>
       <div className="lore-timing">{number("sticky", "Sticky", 0)}{number("cooldown", "Cooldown", 0)}{number("delay", "Delay", 0)}</div>
-      <small>Durations count individual messages. Set a duration to 0 to turn it off.</small>
+      <small>Sticky keeps a match active. Cooldown pauses it afterward. Delay skips the start of the chat. Each counts messages, with 0 for off.</small>
       <div className="lore-fields">{keywords("characters", "Characters")}{keywords("tags", "Character tags")}</div>
       {toggle("excludeCharacters", "Exclude matching characters or tags")}
       <fieldset><legend>Generation triggers</legend><small>Leave all unchecked to match every generation type.</small><div className="lore-flags">{triggers.map(trigger =>

@@ -189,8 +189,9 @@ export function ModelSettingsForm({ onSaved, initialProfile }: { onSaved: (model
   }
 
   return <form className="form model-settings" onSubmit={save}>
-    {initialProfile === undefined && <><h2>Model profiles</h2>
-    <p>Default for chats: <strong>{profiles.profiles.find((profile) => profile.id === profiles.activeId)?.name}</strong>.</p>
+    {initialProfile === undefined && <><div className="settings-panel-heading connection-heading"><h2>Model profiles</h2>
+      <span>Default for chats · <strong>{profiles.profiles.find(profile => profile.id === profiles.activeId)?.name || "Default"}</strong></span>
+    </div>
     <div className="model-picker">
       <div className="model-picker-field">
         <label htmlFor="model-profile">Model profile</label>
@@ -205,7 +206,7 @@ export function ModelSettingsForm({ onSaved, initialProfile }: { onSaved: (model
       onChange={(event) => { setName(event.target.value); setFeedback(null); }} /></label>}
     <label>Base URL<input type="url" required maxLength={2048} value={endpoint} disabled={saving} placeholder="http://127.0.0.1:11434/v1"
       onChange={(event) => { setEndpoint(event.target.value); edited(true); }} /></label>
-    <div className="model-key-field"><label>API key <small>{settings?.hasKey ? "A key is saved" : "Optional"}</small>
+    <div className="model-key-field"><label><span className="chat-settings-section-title">API key <small>{settings?.hasKey ? "A key is saved" : "Optional"}</small></span>
       <input type={visible ? "text" : "password"} autoComplete="new-password" spellCheck={false} maxLength={2048} value={key || (visible && !newOrigin ? revealed : "")} disabled={saving || clearKey}
         placeholder={settings?.hasKey && !newOrigin ? "Replace saved key" : "Enter API key"}
         onChange={(event) => { setRevealed(""); setKey(event.target.value); edited(true); }} />
@@ -281,7 +282,7 @@ export function ModelSettingsForm({ onSaved, initialProfile }: { onSaved: (model
       {profiles.prompts.map((prompt) => <option key={prompt.id} value={prompt.id}>{prompt.name}</option>)}
     </select></label>
     <button type="button" className="secondary" disabled={saving} onClick={() => setEditorPrompt(selectedPrompt)}>Edit prompts</button>
-    <div className="transfer-actions">
+    <div className="transfer-actions model-actions">
       <button className="primary" disabled={saving}>{busy === "save-profile" ? "Saving…" : "Save settings"}</button>
       <button type="button" className="secondary" disabled={saving || busy === "test" || !endpoint.trim() || !model.trim()}
         onClick={() => void run("test", connection)}>{busy === "test" ? "Testing…" : "Test connection"}</button>

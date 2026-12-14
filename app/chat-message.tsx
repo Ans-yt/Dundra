@@ -2,7 +2,7 @@
 
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReplyPhase } from "./chat-workspace";
-import { ChevronDown, Timer, ChevronLeft, ChevronRight, ChevronsRight, Copy, GitFork, Pencil, Trash2 } from "lucide-react";
+import { BookPlus, ChevronDown, Timer, ChevronLeft, ChevronRight, ChevronsRight, Copy, GitFork, Pencil, Trash2 } from "lucide-react";
 import Markdown, { type Components } from "react-markdown";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
@@ -16,8 +16,8 @@ import type { ThinkingFormats } from "../lib/chat-options";
 import { expandNames, splitThinking } from "../lib/chat-text";
 import { blockOpening, elementEnd, separateThoughtDetails } from "../lib/message-markup";
 import type { Message } from "../lib/types";
-import { useChatAttachment } from "./chat-attachment";
-import { attachmentKinds } from "../lib/attachment";
+import { MessageGallery, useChatAttachment } from "./chat-attachment";
+import { asFiles, fileType, attachmentKinds, type Media } from "../lib/attachment";
 import { Mark } from "./workspace";
 
 // Preserve only CSS text colors through sanitization, including legacy font tags.
@@ -160,7 +160,8 @@ function Thoughts({ text, phase, elapsed, since }: { text: string; phase?: Reply
 }
 
 type MessageActions = {
-  edit: (id: number, content: string, media?: string | null) => Promise<boolean>;
+  edit: (id: number, content: string, media?: Media | null) => Promise<boolean>;
+  remember?: (text: string) => void;
   fork: (id: number) => void;
   delete: (id: number) => void;
   select: (id: number, variant: number) => void;
@@ -168,16 +169,16 @@ type MessageActions = {
 };
 
 export const ChatMessage = memo(function ChatMessage({ message, speaker, character, player, portraitId, hasPortrait, portrait,
-  formats, phase, thinkingSince, locked, hasModel, colorfulEditing, imageSwipe = "generate", actions }: {
+  formats, phase, thinkingSince, locked, hasModel, colorfulEditing, allowed, imageSwipe = "generate", actions }: {
   message: Message; speaker: string; character: string; player: string; portraitId?: string; hasPortrait?: boolean; portrait?: string;
   formats: ThinkingFormats; phase?: ReplyPhase; thinkingSince?: number; locked: boolean; hasModel: boolean;
-  colorfulEditing: boolean; imageSwipe?: "generate" | "rollover"; actions?: MessageActions;
+  colorfulEditing: boolean; allowed: string[]; imageSwipe?: "generate" | "rollover"; actions?: MessageActions;
 }) {
   const pending = Boolean(phase);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [copyStatus, setCopyStatus] = useState("");
-  const attachment = useChatAttachment(attachmentKinds(false, false), locked, message.media);
+  const attachment = useChatAttachment(message.role === "user" ? allowed : attachmentKinds(false, false), locked, message.media);
   useEffect(() => {
     if (!copyStatus) return;
     const timer = setTimeout(() => setCopyStatus(""), 2000);
@@ -198,17 +199,17 @@ export const ChatMessage = memo(function ChatMessage({ message, speaker, charact
   const previous = variant > 1;
   const next = variant < count;
   const rollOver = !isPlayer && !next && count > 1 && imageSwipe === "rollover"
-    && (message.media?.startsWith("data:image/") || /!\[[^\]]*\]\(|<img\b/i.test(rendered));
+    && (asFiles(message.media).some(url => fileType(url).startsWith("image/")) || /!\[[^\]]*\]\(|<img\b/i.test(rendered));
 
   return <article id={message.id > 0 ? "message-" + message.id : undefined} className={"chat-message" + (isPlayer ? " chat-player" : "")}>
     <div className="chat-message-avatar"><Mark name={speaker} id={portraitId} hasPortrait={hasPortrait} src={portrait} /></div>
     <div className="chat-message-main" data-streaming={!!(pending && !isPlayer && rendered.trim())}>
       <div className="chat-message-heading"><h2>{speaker}</h2>{message.edited && <small className="chat-edited">Edited</small>}</div>
-      {!editing && message.media && <div className="message-media">{message.media.startsWith("data:image/") ? <img src={message.media} alt="Attached image" /> : message.media.startsWith("data:audio/") ? <audio controls src={message.media}/> : <video controls src={message.media}/>}</div>}
+      {!editing && message.media && <MessageGallery key={variant} media={message.media} player={isPlayer} />}
       {(thoughts || phase) && <Thoughts text={expandNames(thoughts, character, player)} phase={phase} elapsed={message.thinkingMs} since={thinkingSince}/>}
-      {editing && actions ? <form className="chat-edit-form" onSubmit={async (event) => {
+      {editing && actions ? <form {...attachment.drop} className="chat-edit-form" onSubmit={async (event) => {
         event.preventDefault();
-        if (!locked && !attachment.reading && (draft.trim() || attachment.url) && await actions.edit(message.id, draft, attachment.change)) {
+        if (!locked && !attachment.reading && (draft.trim() || attachment.urls) && await actions.edit(message.id, draft, attachment.change)) {
           setEditing(false);
           attachment.reset();
         }
@@ -221,7 +222,7 @@ export const ChatMessage = memo(function ChatMessage({ message, speaker, charact
           rows={Math.min(12, Math.max(4, draft.split("\n").length + 1))} maxLength={2_000_000} disabled={locked} autoFocus />
         {colorfulEditing && <div className="chat-edit-preview" aria-label="Formatted preview"><MessageMarkdown content={expandNames(draft, character, player)} /></div>}
         <div>{attachment.picker}<button className="quiet" type="button" onClick={() => { attachment.reset(); setEditing(false); }} disabled={locked}>Cancel</button>
-          <button className="primary" disabled={locked || attachment.reading || (!draft.trim() && !attachment.url)}>Save message</button></div>
+          <button className="primary" disabled={locked || attachment.reading || (!draft.trim() && !attachment.urls)}>Save message</button></div>
       </form> : <>
         {rendered.trim() && <MessageMarkdown content={rendered} />}
         {pending && actions && !isPlayer && <p className="chat-variants" aria-label={`Reply ${variant} of ${count}`}>{variant} / {count}</p>}
@@ -231,6 +232,8 @@ export const ChatMessage = memo(function ChatMessage({ message, speaker, charact
           <button type="button" className="quiet" title="Copy message" aria-label="Copy message" disabled={locked}
             onClick={() => { if (!navigator.clipboard) { setCopyStatus("Clipboard unavailable."); return; } navigator.clipboard.writeText(rendered).then(() => setCopyStatus("Copied."), () => setCopyStatus("Could not copy.")); }}>
             <Copy size={15} aria-hidden="true" /></button>
+          {actions.remember && rendered.trim() && <button type="button" className="quiet" title="Save to lorebook memory" aria-label="Save to lorebook memory" disabled={locked}
+            onClick={() => actions.remember?.(rendered.trim())}><BookPlus size={15} aria-hidden="true" /></button>}
           <button type="button" className="quiet" title="Fork into new chat" aria-label="Fork into new chat" disabled={locked}
             onClick={() => actions.fork(message.id)}><GitFork size={15} aria-hidden="true" /></button>
           <button type="button" className="quiet danger" title="Delete from this message" aria-label={"Delete " + speaker + " message"} disabled={locked}

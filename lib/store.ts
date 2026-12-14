@@ -1,4 +1,4 @@
-import { withEmbeddedLore, type LoreEntry, type Lorebook, type LoreScope } from "./lorebook";
+import { loreEntryLimit, lorebookFileLimit, withEmbeddedLore, type LoreEntry, type Lorebook, type LoreScope } from "./lorebook";
 import { activeLore } from "./lore-activation";
 import { arrangePreset } from "./preset-prompt";
 import { defaults, presetSettings, type Advanced } from "./tavern";
@@ -16,13 +16,15 @@ import type { Character, Chat, ChatPreferences, Conversation, Message, ModelProf
 import { RequestError } from "./http";
 import type { Problem } from "./diagnostics";
 import type { MemoryStatus } from "./auto-memory";
+import { asFiles, fileSize, fileType, type Media } from "./attachment";
 import { noThinking } from "./thinking";
 
 const processCache = globalThis as typeof globalThis & { dundraDb?: DatabaseSync };
 
 function database() {
   if (processCache.dundraDb) return processCache.dundraDb;
-  const data = resolve(process.env.DUNDRA_DATA_DIR || process.env.NITANOR_DATA_DIR || "data");
+  // The local library is runtime data, never an asset to trace into a build.
+  const data = resolve(/* turbopackIgnore: true */ process.env.DUNDRA_DATA_DIR || process.env.NITANOR_DATA_DIR || "data");
   mkdirSync(data, { recursive: true });
   const currentPath = join(data, "dundra.sqlite");
   const legacyPath = join(data, "nitanor.sqlite");
@@ -83,6 +85,11 @@ function database() {
     CREATE TABLE IF NOT EXISTS chat_transfer_headers (chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE, metadata TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS message_transfer_info (message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE, metadata TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS message_media (message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE, url TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS chat_files (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+      ordinal INTEGER NOT NULL, position INTEGER NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, url TEXT NOT NULL,
+      UNIQUE(message_id, ordinal, position)
+    );
     CREATE TABLE IF NOT EXISTS app_meta (key TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS model_settings (
       id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -117,6 +124,13 @@ function database() {
       expires INTEGER NOT NULL DEFAULT 0,
       error TEXT NOT NULL DEFAULT ''
     );
+    CREATE TABLE IF NOT EXISTS summary_checkpoints (
+      message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+      summary TEXT NOT NULL
+    );
+    INSERT OR IGNORE INTO summary_checkpoints
+      SELECT m.id, c.summary FROM chat_memory c JOIN messages m ON m.chat_id=c.chat_id AND m.id=c.covered
+      WHERE c.summary <> '';
     CREATE TRIGGER IF NOT EXISTS delete_chat_memory_book AFTER DELETE ON chat_memory
       WHEN OLD.book_id IS NOT NULL BEGIN DELETE FROM lorebooks WHERE id = OLD.book_id; END;
     CREATE TABLE IF NOT EXISTS message_variants (
@@ -196,9 +210,9 @@ const loreTables = { chat: "chat_lorebooks", character: "character_lorebooks", p
 const loreOwners = { chat: "chats", character: "characters", persona: "personas" } as const;
 
 export function lorebookList(owner = "") {
-  return database().prepare(`SELECT id, name FROM lorebooks b
+  return database().prepare(`SELECT id, name, json_array_length(b.entries) AS count FROM lorebooks b
     WHERE NOT EXISTS (SELECT 1 FROM chat_memory WHERE book_id = b.id AND chat_id <> ?)
-    ORDER BY name COLLATE NOCASE, id`).all(owner).map(row => ({ id: String(row.id), name: String(row.name) }));
+    ORDER BY name COLLATE NOCASE, id`).all(owner).map(row => ({ id: String(row.id), name: String(row.name), count: Number(row.count) }));
 }
 
 function hydrateLorebook(row: Record<string, SQLOutputValue>): Lorebook {
@@ -254,9 +268,10 @@ function loreTargets(id: string): ChatLoreTargets | undefined {
 function linksForChat(chat: ChatLoreTargets) {
   const inherited = [...new Set([...loreLinks("character", chat.character_id),
     ...(chat.persona_id ? loreLinks("persona", chat.persona_id) : [])])];
-  const memory = memoryStatus(chat.id);
-  if (memory.bookId && chatOptions(chat.id).autoMemory.book) inherited.push(memory.bookId);
-  return { inherited, direct: loreLinks("chat", chat.id), memoryBookId: memory.bookId };
+  const memory = database().prepare("SELECT book_id FROM chat_memory WHERE chat_id=?").get(chat.id);
+  const memoryBookId = memory?.book_id ? String(memory.book_id) : null;
+  if (memoryBookId && chatOptions(chat.id).autoMemory.book) inherited.push(memoryBookId);
+  return { inherited, direct: loreLinks("chat", chat.id), memoryBookId };
 }
 
 export function chatLorebookLinks(id: string) {
@@ -484,6 +499,8 @@ export function chatPreferences(id: string, session?: Conversation): ChatPrefere
   const cfg = connectionAdvanced(connection.presetName);
   const preset = cfg.enabled && cfg.presets ? cfg.library.find(entry => entry.name === cfg.selected)?.preset : undefined;
   const status = memoryStatus(id);
+  let loreWarning: string | undefined;
+  let loreMatches: ChatPreferences["loreMatches"] = [];
   const tokens = { instructions: 0, prompt: 0, memory: 0, persona: 0, ordered: false, includesHistory: true };
   const current = session ?? conversation(id, false);
   if (current) {
@@ -509,11 +526,21 @@ export function chatPreferences(id: string, session?: Conversation): ChatPrefere
     }));
     const context = { character: actor?.name, nickname: chat.character, characterId: chat.character_id, tags: actor?.tags.split(","), seed: id,
       messageCount: messages.length, previous: books.length || ordered ? loreTiming(id) : undefined, trigger: "normal" };
-    const lore = activeLore(books, history, context);
+    // A malformed imported keyword should not block opening the chat to edit or unlink the book.
+    function previewLore(sources: Parameters<typeof activeLore>[0]) {
+      try { return activeLore(sources, history, context); }
+      catch (error) {
+        if (!(error instanceof RequestError)) throw error;
+        loreWarning = error.message;
+        return activeLore([], [], context);
+      }
+    }
+    const lore = previewLore(books);
+    loreMatches = lore.matched;
     const instructions = actor?.instructions ?? "";
     const withoutExamples = card.mes_example ? instructions.replace("Example dialogue:\n" + card.mes_example, "") : instructions;
     if (ordered && preset) {
-      const embedded = activeLore(withEmbeddedLore(card.character_book, []), history, context);
+      const embedded = previewLore(withEmbeddedLore(card.character_book, []));
       // Use the same enabled markers as generation. A blank next turn keeps the
       // last saved user message from being forced in when history is disabled.
       const turn = { role: "user" as const, content: "" };
@@ -538,7 +565,7 @@ export function chatPreferences(id: string, session?: Conversation): ChatPrefere
     profileId, thinkingLevel, profilePreset: cfg.presets && cfg.selected === connection.presetName ? connection.presetName : "", activeProfileId: activeModelProfile(),
     provider: { id: providerId, name, model, thinking },
     profiles: savedModelProfiles().map(({ id, name, model, endpoint }) => ({ id, name, model, endpoint })),
-    options, generationDefaults, tokens, memoryStatus: status,
+    options, generationDefaults, tokens, loreWarning, loreMatches, memoryStatus: status,
     background: background ? String(background.version) : null,
   };
 }
@@ -562,6 +589,13 @@ export function changeChatOptions(id: string, options: Partial<ChatOptions>, bac
         db.prepare("INSERT OR IGNORE INTO chat_memory (chat_id, covered) VALUES (?, ?)").run(id, head);
       }
       db.prepare("UPDATE chat_memory SET run='', expires=0, error='' WHERE chat_id=?").run(id);
+    }
+    if (options.autoMemory?.book) {
+      db.prepare("INSERT OR IGNORE INTO chat_memory (chat_id) VALUES (?)").run(id);
+      if (!db.prepare("SELECT book_id FROM chat_memory WHERE chat_id=?").get(id)?.book_id) {
+        const bookId = newMemoryBook(db, []);
+        db.prepare("UPDATE chat_memory SET book_id=? WHERE chat_id=?").run(bookId, id);
+      }
     }
     if (options.bonus?.headers.length) {
       options.bonus.headerOrigin = JSON.stringify(options.bonus.headers) === JSON.stringify(current.bonus.headers) && current.bonus.headerOrigin
@@ -638,6 +672,27 @@ export function chooseChatPersona(id: string, personaId: string | null) {
   });
 }
 
+// Existing single-file messages stay readable without rewriting the user's database.
+function saveChatFiles(db: DatabaseSync, id: number | bigint, ordinal: number, media: Media | null) {
+  const urls = asFiles(media).map(resolveChatMedia);
+  db.prepare("DELETE FROM chat_files WHERE message_id=? AND ordinal=?").run(id, ordinal);
+  if (ordinal === 1) db.prepare("DELETE FROM message_media WHERE message_id=?").run(id);
+  else db.prepare("DELETE FROM alternate_media WHERE message_id=? AND ordinal=?").run(id, ordinal);
+  const insert = db.prepare("INSERT INTO chat_files(message_id,ordinal,position,mime,size,url) VALUES(?,?,?,?,?,?)");
+  urls.forEach((url, position) => insert.run(id, ordinal, position, fileType(url), fileSize(url), url));
+}
+
+export function chatFile(id: string) {
+  const row = database().prepare("SELECT url FROM chat_files WHERE id=?").get(id);
+  if (!row) throw new RequestError("Attachment no longer available.", 404);
+  return String(row.url);
+}
+
+export function resolveChatMedia(url: string) {
+  if (url.startsWith("data:")) return url;
+  return chatFile(new URLSearchParams(url.split("?")[1]).get("id") || "");
+}
+
 export function conversation(id: string, includeMedia = true): Conversation | null {
   const db = database();
   const chat = db.prepare(chatQuery + " WHERE c.id = ?").get(id);
@@ -647,6 +702,19 @@ export function conversation(id: string, includeMedia = true): Conversation | nu
   const media = includeMedia ? `CASE WHEN COALESCE(v.ordinal, 1) = 1
     THEN (SELECT url FROM message_media WHERE message_id=m.id)
     ELSE (SELECT url FROM alternate_media WHERE message_id=m.id AND ordinal=v.ordinal) END` : "NULL";
+  const files = new Map<number, string[]>();
+  if (includeMedia) {
+    const rows = db.prepare(`SELECT f.id, f.message_id, f.mime, f.size FROM messages m
+      LEFT JOIN message_variants v ON v.message_id = m.id AND v.active = 1
+      JOIN chat_files f ON f.message_id=m.id AND f.ordinal=COALESCE(v.ordinal,1)
+      WHERE m.chat_id=? ORDER BY m.id, f.position`).all(id);
+    for (const row of rows) {
+      const key = Number(row.message_id);
+      const urls = files.get(key) ?? [];
+      urls.push("/api/media?kind=attachment&id=" + row.id + "&type=" + row.mime + "&size=" + row.size);
+      files.set(key, urls);
+    }
+  }
   const messages = db.prepare(`SELECT m.id, m.role, m.content, ${media} AS media, v.reasoning, v.edited, mp.name AS player_name, mp.persona_id AS player_id, pp.version AS player_portrait,
     t.elapsed_ms, ov.position IS NOT NULL AS isOpening,
     COALESCE(ov.position, v.ordinal, 1) AS variant,
@@ -660,7 +728,7 @@ export function conversation(id: string, includeMedia = true): Conversation | nu
       id: Number(row.id), role: row.role as Message["role"], content: String(row.content),
       ...(row.elapsed_ms != null && { thinkingMs: Number(row.elapsed_ms) }),
       ...(row.isOpening ? { opening: true } : {}),
-      ...(row.media ? {media: String(row.media)} : {}), reasoning: String(row.reasoning ?? ""), edited: Boolean(row.edited), variant: Number(row.variant), variantCount: Number(row.variantCount),
+      media: files.get(Number(row.id)) ?? (row.media ? String(row.media) : undefined), reasoning: String(row.reasoning ?? ""), edited: Boolean(row.edited), variant: Number(row.variant), variantCount: Number(row.variantCount),
       ...(row.player_name === null ? {} : { player: { id: row.player_id as string | null, name: String(row.player_name), portrait: row.player_portrait as string | null } }),
     }));
   return { chat: hydrateChat(chat), messages, revision };
@@ -914,18 +982,14 @@ function ensureMessageVariant(db: DatabaseSync, id: number, content: string) {
   db.prepare("INSERT OR IGNORE INTO message_variants VALUES (?, 1, ?, '', 0, 1)").run(id, content);
 }
 
-export function editChatMessage(chat: string, id: number, content: string, media?: string | null) {
+export function editChatMessage(chat: string, id: number, content: string, media?: Media | null) {
   transaction((db) => {
     const previous = getMessage(db, chat, id);
     if (previous === content && media === undefined) return;
     ensureMessageVariant(db, id, previous);
     if (media !== undefined) {
       const ordinal = Number(db.prepare("SELECT ordinal FROM message_variants WHERE message_id=? AND active=1").get(id)?.ordinal);
-      if (ordinal === 1) {
-        if (media === null) db.prepare("DELETE FROM message_media WHERE message_id=?").run(id);
-        else db.prepare("INSERT OR REPLACE INTO message_media VALUES (?, ?)").run(id, media);
-      } else if (media === null) db.prepare("DELETE FROM alternate_media WHERE message_id=? AND ordinal=?").run(id, ordinal);
-      else db.prepare("INSERT OR REPLACE INTO alternate_media VALUES (?, ?, ?)").run(id, ordinal, media);
+      saveChatFiles(db, id, ordinal, media);
     }
     updateMessageContent(db, id, content);
     db.prepare("UPDATE message_variants SET content = ?, edited = 1 WHERE message_id = ? AND active = 1").run(content, id);
@@ -954,7 +1018,7 @@ export function selectChatVariant(chat: string, id: number, variant: number) {
 
 export function forkChat(id: string, through: number) {
   return transaction((db) => {
-    const current = conversation(id);
+    const current = conversation(id, false);
     if (!current) throw new RequestError("Chat not found.", 404);
     getMessage(db, id, through);
     const branch = crypto.randomUUID();
@@ -968,11 +1032,16 @@ export function forkChat(id: string, through: number) {
     const insert = db.prepare("INSERT INTO messages (chat_id, role, content) VALUES (?, ?, ?)");
     const copyVariants = db.prepare("INSERT INTO message_variants SELECT ?, ordinal, content, reasoning, edited, active FROM message_variants WHERE message_id = ?");
     const copyPlayer = db.prepare("INSERT INTO message_players SELECT ?, persona_id, name FROM message_players WHERE message_id = ?");
+    const ids = new Map<number, number>();
+    const copyCheckpoint = db.prepare("INSERT INTO summary_checkpoints SELECT ?, summary FROM summary_checkpoints WHERE message_id=?");
     for (const message of current.messages) {
       if (message.id > through) break;
       const copy = insert.run(branch, message.role, message.content);
+      db.prepare("INSERT INTO chat_files (message_id,ordinal,position,mime,size,url) SELECT ?,ordinal,position,mime,size,url FROM chat_files WHERE message_id=?").run(copy.lastInsertRowid,message.id);
       db.prepare("INSERT INTO message_media SELECT ?,url FROM message_media WHERE message_id=?").run(copy.lastInsertRowid,message.id);
       db.prepare("INSERT INTO message_transfer_info SELECT ?,metadata FROM message_transfer_info WHERE message_id=?").run(copy.lastInsertRowid,message.id);
+      ids.set(message.id, Number(copy.lastInsertRowid));
+      copyCheckpoint.run(copy.lastInsertRowid, message.id);
       copyVariants.run(copy.lastInsertRowid, message.id);
       db.prepare("INSERT INTO alternate_media SELECT ?, ordinal, url FROM alternate_media WHERE message_id=?").run(copy.lastInsertRowid, message.id);
       db.prepare("INSERT INTO reply_thinking_times SELECT ?, ordinal, elapsed_ms FROM reply_thinking_times WHERE message_id = ?").run(copy.lastInsertRowid, message.id);
@@ -980,11 +1049,29 @@ export function forkChat(id: string, through: number) {
       db.prepare("INSERT INTO lore_activations SELECT ?, ordinal, starts FROM lore_activations WHERE message_id = ?").run(copy.lastInsertRowid, message.id);
       copyPlayer.run(copy.lastInsertRowid, message.id);
     }
+    // A branch owns its memories. Never let events after the fork leak into it.
+    const state = db.prepare("SELECT covered, book_id FROM chat_memory WHERE chat_id=?").get(id);
+    if (state) {
+      const snapshot = latestCheckpoint(db, branch);
+      const old = state.book_id ? lorebook(String(state.book_id)) : undefined;
+      let bookId: string | null = null;
+      if (old) {
+        const entries: LoreEntry[] = [];
+        for (const entry of old.entries) {
+          const key = /^memory-through-(\d+)$/.exec(entry.id);
+          if (!key) entries.push(entry);
+          else if (ids.has(Number(key[1]))) entries.push({ ...entry, id: "memory-through-" + ids.get(Number(key[1])) });
+        }
+        bookId = newMemoryBook(db, entries, old);
+      }
+      db.prepare("INSERT INTO chat_memory(chat_id, covered, summary, book_id) VALUES (?, ?, ?, ?)")
+        .run(branch, snapshot?.id ?? ids.get(Number(state.covered)) ?? 0, snapshot?.summary ?? "", bookId);
+    }
     return branch;
   });
 }
 
-export type ReplyAction = { mode: "send"; input: string; media?: string } | { mode: "continue" | "alternate"; messageId: number };
+export type ReplyAction = { mode: "send"; input: string; media?: Media } | { mode: "continue" | "alternate"; messageId: number };
 
 export function finishReply(id: string, revision: number, action: ReplyAction, reply: string, reasoning: string, loreStarts: Record<string, number> = {}, thinkingMs?: number) {
   return transaction((db) => {
@@ -994,7 +1081,7 @@ export function finishReply(id: string, revision: number, action: ReplyAction, r
     if (action.mode === "send") {
       const insert = db.prepare("INSERT INTO messages (chat_id, role, content) VALUES (?, ?, ?)");
       const user = insert.run(id, "user", action.input);
-      if (action.media) db.prepare("INSERT INTO message_media VALUES (?,?)").run(user.lastInsertRowid,action.media);
+      if (action.media) saveChatFiles(db, user.lastInsertRowid, 1, action.media);
       const added = insert.run(id, "assistant", reply);
       messageId = added.lastInsertRowid;
       if (reasoning) db.prepare("INSERT INTO message_variants VALUES (?, 1, ?, ?, 0, 1)").run(added.lastInsertRowid, reply, reasoning);
@@ -1027,10 +1114,54 @@ export function finishReply(id: string, revision: number, action: ReplyAction, r
 
 
 
+function newMemoryBook(db: DatabaseSync, entries: LoreEntry[], source?: Lorebook) {
+  const id = crypto.randomUUID();
+  db.prepare("INSERT INTO lorebooks VALUES (?, ?, ?, ?)").run(id, source?.name ?? "Lorebook memory", source?.scan_depth ?? 6, JSON.stringify(entries));
+  db.prepare("INSERT INTO lorebook_budgets VALUES (?, ?)").run(id, source?.token_budget ?? 2048);
+  if (source?.image_attachments) db.prepare("INSERT INTO lorebook_image_settings VALUES (?)").run(id);
+  return id;
+}
+
+function latestCheckpoint(db: DatabaseSync, chatId: string) {
+  return db.prepare(`SELECT m.id, c.summary FROM messages m JOIN summary_checkpoints c ON c.message_id=m.id
+    WHERE m.chat_id=? ORDER BY m.id DESC LIMIT 1`).get(chatId);
+}
+
+export function appendMemoryEntry(chatId: string, entry: LoreEntry) {
+  transaction(db => {
+    const row = db.prepare("SELECT book_id FROM chat_memory WHERE chat_id=?").get(chatId);
+    const book = row?.book_id ? lorebook(String(row.book_id)) : undefined;
+    if (!book || !chatOptions(chatId).autoMemory.book) throw new RequestError("Enable Lorebook memory in Advanced memory first.", 409);
+    const serialized = JSON.stringify([entry, ...book.entries]);
+    if (book.entries.length >= loreEntryLimit || Buffer.byteLength(serialized) > lorebookFileLimit - 1024) {
+      throw new RequestError("Lorebook memory is full. Export or remove entries to make space.");
+    }
+    db.prepare("UPDATE lorebooks SET entries=? WHERE id=?").run(serialized, book.id);
+  });
+}
+
+export function recentSummaries(chatId: string) {
+  return database().prepare(`WITH numbered AS (
+    SELECT id, row_number() OVER (ORDER BY id) AS through FROM messages WHERE chat_id=?
+  ) SELECT through, summary FROM numbered JOIN summary_checkpoints ON id=message_id ORDER BY id DESC LIMIT 12`).all(chatId);
+}
+
+export function reviseSummary(chatId: string, covered: number, previous: string, summary: string) {
+  transaction(db => {
+    const changed = db.prepare(`UPDATE chat_memory SET summary=? WHERE chat_id=? AND covered=?
+      AND expires<=? AND summary=? AND summary<>''`).run(summary, chatId, covered, Date.now(), previous);
+    if (!changed.changes) throw new RequestError("The summary changed. Reopen Memory before editing it.", 409);
+    db.prepare("INSERT OR REPLACE INTO summary_checkpoints VALUES (?, ?)").run(covered, summary);
+  });
+}
+
 function invalidateMemoriesFrom(db: DatabaseSync, chatId: string, message: number) {
   const state = db.prepare("SELECT covered, book_id FROM chat_memory WHERE chat_id = ?").get(chatId);
   if (!state || Number(state.covered) < message) return;
-  db.prepare("UPDATE chat_memory SET covered=0, summary='', run='', expires=0, error='' WHERE chat_id=?").run(chatId);
+  db.prepare("DELETE FROM summary_checkpoints WHERE message_id IN (SELECT id FROM messages WHERE chat_id=? AND id>=?)").run(chatId, message);
+  const previous = latestCheckpoint(db, chatId);
+  db.prepare("UPDATE chat_memory SET covered=?, summary=?, run='', expires=0, error='' WHERE chat_id=?")
+    .run(previous?.id ?? 0, previous?.summary ?? "", chatId);
   const book = state.book_id ? lorebook(String(state.book_id)) : undefined;
   if (book) {
     const retained = book.entries.filter(entry => !entry.id.startsWith("memory-through-") ||
@@ -1040,7 +1171,11 @@ function invalidateMemoriesFrom(db: DatabaseSync, chatId: string, message: numbe
 }
 
 export function memoryStatus(chatId: string): MemoryStatus {
-  const row = database().prepare("SELECT summary, book_id, expires, error FROM chat_memory WHERE chat_id = ?").get(chatId);
+  const db = database();
+  const row = db.prepare(`SELECT summary, covered, book_id, expires, error, json_array_length(b.entries) AS entries
+    FROM chat_memory c LEFT JOIN lorebooks b ON b.id=c.book_id WHERE chat_id=?`).get(chatId);
+  const covered = Number(row?.covered ?? 0);
+  const counts = db.prepare("SELECT count(*) AS total, count(*) FILTER (WHERE id>?) AS pending FROM messages WHERE chat_id=?").get(covered, chatId);
   const raw = String(row?.error ?? "");
   let failure: Problem = { message: raw };
   if (raw.startsWith("{")) {
@@ -1049,7 +1184,8 @@ export function memoryStatus(chatId: string): MemoryStatus {
       if (typeof saved.message === "string" && typeof saved.details === "string") failure = saved;
     } catch { /* Older workspaces store the error as plain text. */ }
   }
-  return { summary: String(row?.summary ?? ""), bookId: row?.book_id ? String(row.book_id) : null,
+  return { covered, total: Number(counts?.total), pending: Number(counts?.pending), entries: Number(row?.entries ?? 0),
+    summary: String(row?.summary ?? ""), bookId: row?.book_id ? String(row.book_id) : null,
     running: Number(row?.expires ?? 0) > Date.now(), error: failure.message, details: failure.details };
 }
 
@@ -1063,7 +1199,7 @@ export function beginMemorySummary(chatId: string, manual = false) {
     const covered = manual && !state?.summary ? 0 : Number(state?.covered ?? 0);
     const stats = db.prepare("SELECT COUNT(*) AS count, MAX(id) AS head FROM messages WHERE chat_id = ? AND id > ?").get(chatId, covered);
     if (!manual && Number(stats?.count) < settings.every) return;
-    const current = conversation(chatId);
+    const current = conversation(chatId, false);
     if (!current) throw new RequestError("Chat not found.", 404);
     if (!Number(stats?.count)) throw new RequestError("There are no new messages to summarize.", 409);
     const lease = crypto.randomUUID();
@@ -1090,14 +1226,21 @@ export function finishMemorySummary(chatId: string, job: NonNullable<ReturnType<
     let bookId = state.book_id ? String(state.book_id) : null;
     if (job.settings.book && result.entry) {
       const book = bookId ? lorebook(bookId) : undefined;
-      bookId ??= crypto.randomUUID();
-      const entries = [...(book?.entries ?? []).slice(-499), result.entry];
-      if (book) db.prepare("UPDATE lorebooks SET entries = ? WHERE id = ?").run(JSON.stringify(entries), bookId);
-      else {
-        db.prepare("INSERT INTO lorebooks VALUES (?, ?, ?, ?)").run(bookId, "Lorebook memory", 6, JSON.stringify(entries));
-        db.prepare("INSERT INTO lorebook_budgets VALUES (?, ?)").run(bookId, 2048);
+      const entries = book?.entries ?? [];
+      const signature = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
+      if (!entries.some(entry => signature(entry.content) === signature(result.entry!.content))) {
+        const next = [...entries, result.entry];
+        const serialized = JSON.stringify(next);
+        if (next.length > loreEntryLimit || Buffer.byteLength(serialized) > lorebookFileLimit - 1024) {
+          // Leave coverage untouched so the same turn can be retried after making space.
+          db.prepare("UPDATE chat_memory SET error=? WHERE chat_id=?").run("Lorebook memory is full. Export or remove entries, then summarize again.", chatId);
+          return;
+        }
+        if (book) db.prepare("UPDATE lorebooks SET entries = ? WHERE id = ?").run(serialized, bookId);
+        else bookId = newMemoryBook(db, next);
       }
     }
+    db.prepare("INSERT OR REPLACE INTO summary_checkpoints VALUES (?, ?)").run(job.head, result.summary);
     db.prepare("UPDATE chat_memory SET covered=?, summary=?, book_id=? WHERE chat_id=?").run(job.head, result.summary, bookId, chatId);
   });
 }

@@ -40,6 +40,19 @@ In **Settings → Model**, enter your OpenAI-compatible provider’s base URL, t
 - Experimental lorebook images can send up to three images from a matching entry when inline media is enabled.
 - Local storage in `data/`. API keys and chat history live there. Requests send the relevant chat context and supported attachments to the provider you configure.
 
+## Finding your way around
+
+- In **Settings**, press **Ctrl+K** or **Cmd+K** to find a control. Select a result to jump to it.
+- In **Settings → Lorebooks**, open a book and choose **Test keys**. Try a line of dialogue to see which entries match, what they cost, and why others were skipped. This check runs locally.
+- In a chat, open **Memory → Advanced** to turn on automatic summaries or **Lorebook memory**. Use **Review** to edit the current summary or reuse one of the last 12 versions. When you change an earlier message, Dundra rolls back affected summaries and generated memories. Memories you saved yourself stay in the book.
+- With Lorebook memory on, choose **Save to lorebook memory** under a message to save a detail and set its trigger words.
+
+## Sending files
+
+Drop, paste, or select up to eight files in the composer or message editor. Each file can be up to 8 MiB, with 24 MiB total per message. Select an image to zoom, browse, or download it. Unsent drafts stay available when you switch chats until you reload or close the page.
+
+In **Chat settings → Bonus → Media history**, you can limit how many recent messages send their files to the model. The default includes all files in context. Older files stay in the chat. SillyTavern JSONL exports don't include the attached files.
+
 ## Checks
 
 ```sh

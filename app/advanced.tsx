@@ -74,9 +74,11 @@ export function AdvancedControls({ config, inChat = false, profilePreset = "" }:
     return save({ rules: globalRules, library: cfg.library.map(entry => entry === selected
       ? { ...entry, preset: withPresetRegex(entry.preset, scripts) } : entry) });
   }
-  const toggle=(key:"enabled"|"presets"|"regex"|"audio"|"video",label:string)=><label className="advanced-toggle"><input className="preset-switch" type="checkbox" disabled={busy} checked={cfg[key]} onChange={e=>void save({[key]:e.target.checked})}/><span>{label}</span></label>;
+  const toggle=(key:"enabled"|"presets"|"regex"|"audio"|"video",label:string)=><label className="advanced-toggle" data-option={key}><input className="preset-switch" type="checkbox" disabled={busy} checked={cfg[key]} onChange={e=>void save({[key]:e.target.checked})}/><span>{label}</span></label>;
   return <section className="settings-panel advanced-controls"><h2>Advanced</h2>
-    {!inChat && toggle("enabled", "Enable advanced mode")}
+    {!inChat && <>{toggle("enabled", "Enable advanced mode")}
+      {!cfg.enabled && <p className="settings-hint">Turn on advanced mode to manage presets, regex scripts, audio and video attachments.</p>}
+    </>}
     {cfg.enabled && <>{!pinned && toggle("presets", "Chat Completion presets")}
       {cfg.presets && <div className="transfer-actions">{file("library")}{!pinned && <button className="secondary" type="button" disabled={busy} onClick={() => { setNewName(""); setError(null); }}>New preset</button>}</div>}
       {cfg.presets && <>

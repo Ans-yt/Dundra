@@ -38,18 +38,25 @@ function hash(value: string) {
   return state >>> 0;
 }
 
-export function activeLore(books: Source[], history: { content: string }[], context: LoreContext = {}) {
+export function activeLore(books: Source[], history: { content: string }[], context: LoreContext = {}, trace?: Map<LoreEntry, string>) {
   const turn = context.messageCount ?? history.length;
   const remaining = books.map(book => book.token_budget || Infinity);
   const occupied = new Set<string>();
   const activations: string[] = [];
   const automationIds = new Set<string>();
   const chosen: LoreEntry[] = [];
+  const matched: { bookId?: string; id: string; name: string }[] = [];
   const visualEntries: { name: string; images: string[] }[] = [];
   const scans = new Map<number, string>();
   const candidates = books.flatMap((book, bookIndex) => book.entries
-    .filter(entry => entry.enabled && (entry.content.trim() || (book.image_attachments && entry.images?.length)) &&
-      matchesContext(entry, context) && turn >= (entry.delay ?? 0))
+    .filter(entry => {
+      const reason = !entry.enabled ? "Disabled" :
+        !entry.content.trim() && !(book.image_attachments && entry.images?.length) ? "No content" :
+        !matchesContext(entry, context) ? "Character or trigger filter" :
+        turn < (entry.delay ?? 0) ? "Waiting for more messages" : "";
+      if (reason) trace?.set(entry, reason);
+      return !reason;
+    })
     .map(entry => {
       const depth = entry.scanDepth ?? book.scan_depth;
       if (!scans.has(depth)) scans.set(depth, depth ? history.slice(-depth).map(message => message.content).join("\n") : "");
@@ -73,8 +80,17 @@ export function activeLore(books: Source[], history: { content: string }[], cont
     const textByDepth = new Map<number, { original: string; folded: string }>();
     for (const candidate of candidates) {
       const { entry, key, depth, sticky, cooling, groups } = candidate;
-      if (used.has(key) || cooling || groups.some(group => occupied.has(group))) continue;
-      if (!sticky && (entry.probability ?? 100) < 100 && hash(key + ":" + context.seed + ":" + turn) / 4294967296 * 100 >= (entry.probability ?? 100)) continue;
+      if (used.has(key)) continue;
+      if (cooling || groups.some(group => occupied.has(group))) {
+        trace?.set(entry, cooling ? "Cooling down" : "Another entry won the group");
+        used.add(key);
+        continue;
+      }
+      if (!sticky && (entry.probability ?? 100) < 100 && hash(key + ":" + context.seed + ":" + turn) / 4294967296 * 100 >= (entry.probability ?? 100)) {
+        trace?.set(entry, "Skipped by probability");
+        used.add(key);
+        continue;
+      }
       if (!sticky && (round < Number(entry.delayUntilRecursion || 0) || (round && entry.excludeRecursion))) continue;
       let scan = textByDepth.get(depth);
       if (!scan) {
@@ -92,9 +108,25 @@ export function activeLore(books: Source[], history: { content: string }[], cont
         catch { throw new RequestError("Check the regex keyword in lore entry " + (entry.name || entry.id) + "."); }
         finally { regexTime += performance.now() - started; }
       };
-      const score = entry.keys.filter(matches).length;
-      if (!sticky && !entry.constant && (!score || (entry.selective && entry.secondary_keys.length && !entry.secondary_keys.some(matches)))) continue;
-      ready.push({ ...candidate, score });
+      const hits = entry.keys.filter(matches);
+      if (!sticky && !entry.constant) {
+        if (!hits.length) {
+          trace?.set(entry, entry.keys.length ? "No matching key" : "No keys set");
+          continue;
+        }
+        const keys = entry.secondary_keys;
+        if (entry.selective && keys.length) {
+          const pass = entry.selectiveLogic === 1 ? !keys.every(matches)
+            : entry.selectiveLogic === 2 ? !keys.some(matches)
+            : entry.selectiveLogic === 3 ? keys.every(matches) : keys.some(matches);
+          if (!pass) {
+            trace?.set(entry, "Secondary key rule");
+            continue;
+          }
+        }
+      }
+      ready.push({ ...candidate, score: hits.length, reason: sticky ? "Sticky" : entry.constant ? "Always active"
+        : (round ? "Recursive match · " : "Matched · ") + hits[0] });
     }
     // Resolve competing entries independently of the order of imported books.
     const scoring = new Set(ready.filter(row => row.entry.useGroupScoring).flatMap(row => row.groups));
@@ -108,14 +140,25 @@ export function activeLore(books: Source[], history: { content: string }[], cont
     const added: string[] = [];
     for (const row of ready) {
       const { entry, groups, bookIndex } = row;
-      if (groups.some(group => occupied.has(group))) continue;
       used.add(row.key);
-      if (groups.length && !row.sticky && !entry.groupOverride && entry.groupWeight === 0) continue;
+      if (groups.some(group => occupied.has(group))) {
+        trace?.set(entry, "Another entry won the group");
+        continue;
+      }
+      if (groups.length && !row.sticky && !entry.groupOverride && entry.groupWeight === 0) {
+        trace?.set(entry, "Zero group weight");
+        continue;
+      }
       if (!entry.ignoreBudget && Number.isFinite(remaining[bookIndex])) {
         const cost = countTextTokens(entry.content);
-        if (cost > remaining[bookIndex]) continue;
+        if (cost > remaining[bookIndex]) {
+          trace?.set(entry, "Over token budget");
+          continue;
+        }
         remaining[bookIndex] -= cost;
       }
+      matched.push({ bookId: books[bookIndex].id, id: entry.id, name: entry.name || entry.keys[0] || "Untitled entry" });
+      trace?.set(entry, row.reason);
       groups.forEach(group => occupied.add(group));
       if (entry.content.trim()) chosen.push(entry);
       if (row.activeImages?.length) visualEntries.push({ name: entry.name || "Lorebook entry", images: row.activeImages });
@@ -128,5 +171,5 @@ export function activeLore(books: Source[], history: { content: string }[], cont
   }
   chosen.sort((a, b) => a.insertion_order - b.insertion_order);
   const at = (position: LoreEntry["position"]) => [...new Set(chosen.filter(entry => entry.position === position).map(entry => entry.content))];
-  return { at_depth: chosen.filter(entry => entry.position === "at_depth").map(entry => ({ content: entry.content, depth: entry.depth ?? 4 })), before_char: at("before_char"), after_char: at("after_char"), visualEntries, activations, automationIds: [...automationIds] };
+  return { matched, at_depth: chosen.filter(entry => entry.position === "at_depth").map(entry => ({ content: entry.content, depth: entry.depth ?? 4 })), before_char: at("before_char"), after_char: at("after_char"), visualEntries, activations, automationIds: [...automationIds] };
 }

@@ -17,7 +17,7 @@ export function Mark({ id, name, cover = false, hasPortrait = false, src }: { id
   const illustration = src || (hasPortrait && id ? "/api/cards?format=portrait&id=" + encodeURIComponent(id)
     : undefined);
   return <span className={cover ? "cover" : "thumbnail"} aria-hidden="true">
-    {name.trim().slice(0, 1).toUpperCase()}{illustration && <img key={illustration} src={illustration} alt="" onError={(event) => { event.currentTarget.hidden = true; }} />}
+    {name.trim().slice(0, 1).toUpperCase()}{illustration && <img key={illustration} src={illustration} decoding="async" loading="lazy" alt="" onError={(event) => { event.currentTarget.hidden = true; }} />}
   </span>;
 }
 

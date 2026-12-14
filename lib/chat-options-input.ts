@@ -3,7 +3,7 @@ import { memoryLimits, memoryPromptLimit, type AutoMemory } from "./auto-memory"
 import { actionPromptLimit } from "./chat-options";
 import { generationRanges, type GenerationNumber } from "./generation";
 import { field, RequestError } from "./http";
-import { defaultChatBonus, postProcessingModes, type ChatBonus } from "./chat-bonus";
+import { defaultChatBonus, mediaHistoryLimits, postProcessingModes, type ChatBonus } from "./chat-bonus";
 
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new RequestError("Invalid chat settings.");
@@ -30,9 +30,9 @@ export function readChatOptions(body: Record<string, unknown>) {
       !postProcessingModes.some(([key]) => key === postProcessing) || !Array.isArray(headers) || headers.length > 16) {
       throw new RequestError("Review the Bonus settings.");
     }
-    const { continuePrefill, squashSystem, functionCalling, interleavedThinking, inlineMedia, imageQuality, seed } = value;
+    const { continuePrefill, squashSystem, functionCalling, interleavedThinking, inlineMedia, mediaHistory, imageQuality, seed } = value;
     if ([continuePrefill, squashSystem, functionCalling, interleavedThinking, inlineMedia].some(flag => typeof flag !== "boolean")
-      || !["auto", "low", "high"].includes(imageQuality) || (seed !== null && (!Number.isInteger(seed) || seed < -1 || seed > 2147483647))) {
+      || !mediaHistoryLimits.includes(mediaHistory) || !["auto", "low", "high"].includes(imageQuality) || (seed !== null && (!Number.isInteger(seed) || seed < -1 || seed > 2147483647))) {
       throw new RequestError("Review the provider request options.");
     }
     const seen = new Set<string>();
@@ -48,7 +48,7 @@ export function readChatOptions(body: Record<string, unknown>) {
       seen.add(key);
       return { name, value: headerValue };
     });
-    options.bonus = { continuePrefill, squashSystem, functionCalling, interleavedThinking, inlineMedia, imageQuality, seed, messageLimit, streamingFps, examples, imageSwipe, smoothStreaming, streamFade, fixedAvatars,
+    options.bonus = { continuePrefill, squashSystem, functionCalling, interleavedThinking, inlineMedia, mediaHistory, imageQuality, seed, messageLimit, streamingFps, examples, imageSwipe, smoothStreaming, streamFade, fixedAvatars,
       postProcessing: postProcessing as ChatBonus["postProcessing"], headers: customHeaders };
   }
   if (body.authorNote !== undefined) options.authorNote = field(body, "authorNote", chatMemoryLimit);

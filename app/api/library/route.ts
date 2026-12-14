@@ -1,10 +1,11 @@
 import { workspaceRequest } from "../../../lib/access";
 import { applyRules, withScopedRules } from "../../../lib/regex-server";
-import { beginMemorySummary, exportChatFile, importChatFile, originalFields, connectionAdvanced, chatModelConnection, character, changeChatOptions, chatPreferences, chooseChatPersona, chooseChatProfile, chooseChatThinking, conversation, deleteChat, deleteMessagesFrom, editChatMessage, forkChat, library, memoryStatus, persona, renameChat, saveCharacter, savePersona, selectChatVariant, setWorkspacePersona, startChat, workspacePersonaId } from "../../../lib/store";
+import { recentSummaries, reviseSummary, beginMemorySummary, exportChatFile, importChatFile, originalFields, connectionAdvanced, chatModelConnection, character, changeChatOptions, chatPreferences, chooseChatPersona, chooseChatProfile, chooseChatThinking, conversation, deleteChat, deleteMessagesFrom, editChatMessage, forkChat, library, memoryStatus, persona, renameChat, saveCharacter, savePersona, selectChatVariant, setWorkspacePersona, startChat, workspacePersonaId } from "../../../lib/store";
 import { failure, field, fields, RequestError } from "../../../lib/http";
 import { alternateGreetings, GREETING_LIMIT, TEXT_LIMIT } from "../../../lib/cards";
+import { chatMemoryLimit } from "../../../lib/chat-options";
 import { readChatOptions } from "../../../lib/chat-options-input";
-import { attachmentKinds, validAttachment } from "../../../lib/attachment";
+import { attachmentKinds, mediaRequestLimit, validMedia } from "../../../lib/attachment";
 import { readImage } from "../../../lib/media";
 import sharp from "sharp";
 import { summarizeChat } from "../../../lib/summarize-chat";
@@ -34,7 +35,7 @@ export async function GET(request: Request) {
     workspaceRequest(request);
     const query = new URL(request.url).searchParams;
     const memory = query.get("memory");
-    if (memory) return Response.json(memoryStatus(memory));
+    if (memory) return Response.json(query.has("history") ? recentSummaries(memory) : memoryStatus(memory));
     const id = query.get("chat");
     if (!id) return Response.json(library());
     if (new URL(request.url).searchParams.get("format") === "jsonl") return new Response(exportChatFile(id), { headers: { "Content-Type": "application/x-ndjson", "Content-Disposition": 'attachment; filename="chat-' + encodeURIComponent(id) + '.jsonl"' } });
@@ -47,12 +48,15 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     workspaceRequest(request);
-    const body = await fields(request, new URL(request.url).searchParams.get("format") === "jsonl" ? 24_000_000 : 20_000_000);
+    const body = await fields(request, new URL(request.url).searchParams.get("format") === "jsonl" ? 24_000_000 : mediaRequestLimit);
     const id = field(body, "id", 64);
     switch (body.action) {
       case "chat-options":
         return Response.json(changeChatOptions(id, readChatOptions(body), readImage(body.background),
           body.profileId === undefined ? undefined : body.profileId === null ? null : field(body, "profileId", 64) || null));
+      case "revise-summary":
+        reviseSummary(id, positiveInteger(body.covered), field(body, "previous", chatMemoryLimit, true), field(body, "summary", chatMemoryLimit, true));
+        return Response.json(chatPreferences(id));
       case "summarize-chat": {
         const job = beginMemorySummary(id, true);
         if (job) after(() => summarizeChat(id, job));
@@ -68,8 +72,13 @@ export async function POST(request: Request) {
         const index = current?.messages.findIndex(m => m.id === body.messageId) ?? -1;
         const edited = current && index >= 0 ? applyRules(withScopedRules(connectionAdvanced(chatModelConnection(id).connection.presetName),originalFields(current.chat.character_id).regex_scripts),content,current.messages[index].role==="user"?1:2,"save",current.messages.length-1-index,current.chat.persona || "you",current.chat.character,true) : content;
         const media = body.media;
-        if (media != null && (typeof media !== "string" || !validAttachment(media, attachmentKinds(false, false)))) {
-          throw new RequestError("Choose a supported image up to 8 MiB.");
+        const message = current?.messages[index];
+        if (media != null) {
+          const cfg = connectionAdvanced(chatModelConnection(id).connection.presetName);
+          const user = message?.role === "user";
+          if (!validMedia(media, attachmentKinds(user && cfg.enabled && cfg.audio, user && cfg.enabled && cfg.video), message?.media)) {
+            throw new RequestError("Choose up to 8 supported attachments, 8 MiB each and 24 MiB in total.");
+          }
         }
         if (!edited.trim() && !(media === undefined ? current?.messages[index]?.media : media)) {
           throw new RequestError("Add text or an attachment before saving.");

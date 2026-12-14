@@ -15,6 +15,7 @@ export type LoreEntry = {
   constant: boolean;
   match_whole_words?: boolean;
   selective: boolean;
+  selectiveLogic?: number;
   case_sensitive: boolean;
   position: "before_char" | "after_char" | "at_depth";
   depth?: number;
@@ -39,7 +40,7 @@ export type LoreEntry = {
   triggers?: string[];
 };
 
-export type Lorebook = { id: string; name: string; scan_depth: number; token_budget?: number; image_attachments?: boolean; entries: LoreEntry[] };
+export type Lorebook = { id: string; version?: string; name: string; scan_depth: number; token_budget?: number; image_attachments?: boolean; entries: LoreEntry[] };
 
 function object(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -57,6 +58,9 @@ function list(value: unknown) {
 function integer(value: unknown, fallback: number, min: number, max: number) {
   return typeof value === "number" && Number.isInteger(value) ? Math.max(min, Math.min(max, value)) : fallback;
 }
+
+export type LoreMatch = { id: string; reason: string; active: boolean; tokens: number };
+export type LoreResult = { matches: LoreMatch[]; tokens: number; images: number };
 
 export function blankLoreEntry(): LoreEntry {
   return { id: crypto.randomUUID(), name: "", keys: [], secondary_keys: [], content: "", enabled: true, constant: false,
@@ -124,11 +128,12 @@ export function readLorebook(input: unknown, fallbackName = "Untitled lorebook")
         images: typeof book.image_attachments === "boolean" ? readLoreImages(entry.images) : undefined,
         enabled: entry.enabled !== false && entry.disable !== true,
         constant: entry.constant === true, selective: entry.selective === true,
+        ...((entry.selectiveLogic ?? ext.selective_logic) != null && { selectiveLogic: integer(entry.selectiveLogic ?? ext.selective_logic, 0, 0, 3) }),
         match_whole_words: (entry.match_whole_words ?? entry.matchWholeWords ?? ext.match_whole_words) === true,
         case_sensitive: (entry.case_sensitive ?? entry.caseSensitive ?? ext.case_sensitive) === true,
         depth: integer(entry.depth ?? ext.depth, 4, 0, 100),
         probability: (entry.useProbability ?? ext.useProbability ?? ext.use_probability) === false ? 100 : integer(entry.probability ?? ext.probability, 100, 0, 100),
-        position: entry.position === "at_depth" || entry.position === 4 || ext.position === 4 ? "at_depth" as const : entry.position === "after_char" || entry.position === 1 ? "after_char" as const : "before_char" as const,
+        position: entry.position === "at_depth" || entry.position === 4 || ext.position === 4 ? "at_depth" as const : entry.position === "after_char" || entry.position === 1 || ext.position === 1 ? "after_char" as const : "before_char" as const,
         insertion_order: integer(entry.insertion_order ?? entry.order, 100, -10000, 10000),
       };
     }),

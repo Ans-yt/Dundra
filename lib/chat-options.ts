@@ -2,16 +2,6 @@ import { generationRanges, type GenerationNumber } from "./generation";
 import { defaultChatBonus, type ChatBonus } from "./chat-bonus";
 import { defaultAutoMemory, type AutoMemory } from "./auto-memory";
 
-export const generationControls: { key: GenerationNumber; label: string }[] = [
-  { key: "maxOutput", label: "Max output tokens" },
-  { key: "contextSize", label: "Context size" },
-  { key: "temperature", label: "Temperature" },
-  { key: "topP", label: "Top P" },
-  { key: "topK", label: "Top K" },
-  { key: "repetitionPenalty", label: "Repetition penalty" },
-  { key: "frequencyPenalty", label: "Frequency penalty" },
-];
-
 export const thinkingFormats = [
   { key: "think", label: "<think> … </think>" },
   { key: "thinking", label: "<thinking> … </thinking>" },

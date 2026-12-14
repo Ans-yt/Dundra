@@ -3,9 +3,9 @@ import { applyRules, withScopedRules } from "../../../lib/regex-server";
 import { presetSettings } from "../../../lib/tavern";
 import { activeLore } from "../../../lib/lore-activation";
 import { withEmbeddedLore } from "../../../lib/lorebook";
-import { attachmentKinds, validAttachment } from "../../../lib/attachment";
+import { asFiles, attachmentKinds, mediaRequestLimit, validMedia } from "../../../lib/attachment";
 import { arrangePreset } from "../../../lib/preset-prompt";
-import { beginMemorySummary, connectionAdvanced, originalFields, loreTiming, character, linkedChatLorebooks, chatModelConnection, chatOptions, conversation, finishReply, generationConfig, memoryStatus, persona, type ReplyAction } from "../../../lib/store";
+import { resolveChatMedia, beginMemorySummary, connectionAdvanced, originalFields, loreTiming, character, linkedChatLorebooks, chatModelConnection, chatOptions, conversation, finishReply, generationConfig, memoryStatus, persona, type ReplyAction } from "../../../lib/store";
 import { errorDiagnostic, failure, field, fields, RequestError } from "../../../lib/http";
 import { generate } from "../../../lib/provider";
 import { after } from "next/server";
@@ -19,7 +19,7 @@ export const runtime = "nodejs";
 export async function POST(request: Request) {
   try {
     workspaceRequest(request);
-    const body = await fields(request, 11_300_000);
+    const body = await fields(request, mediaRequestLimit);
     const id = field(body, "chat", 64, true);
     const current = conversation(id);
     if (!current) throw new RequestError("Chat not found.", 404);
@@ -40,10 +40,11 @@ export async function POST(request: Request) {
     const card=originalFields(item.id);
     const cfg = withScopedRules(connectionAdvanced(connection.presetName),card.regex_scripts);
     const preset = cfg.enabled && cfg.presets ? cfg.library.find(p=>p.name===cfg.selected)?.preset : undefined;
-    const media = typeof body.media === "string" ? body.media : "";
-    if (media) {
-      if (mode !== "send" || !validAttachment(media, attachmentKinds(cfg.enabled && cfg.audio, cfg.enabled && cfg.video))) throw new RequestError("Unsupported attachment or file over 8 MiB.");
+    const files = body.media;
+    if (files != null && files !== "" && (mode !== "send" || !validMedia(files, attachmentKinds(cfg.enabled && cfg.audio, cfg.enabled && cfg.video)))) {
+      throw new RequestError("Choose up to 8 supported attachments, 8 MiB each and 24 MiB in total.");
     }
+    const media = files || undefined;
     const rule = (s:string,p:number,stage:"save"|"prompt",depth=0) => applyRules(cfg,s,p,stage,depth,player?.name || "you",chatName);
     const action: ReplyAction | undefined = mode === "impersonate" ? undefined : mode === "send" ? { mode, media, input: rule(field(body, "message", 8_000, !media),1,"save") } : { mode, messageId: target.id };
     const generation = generationConfig();
@@ -123,10 +124,24 @@ export async function POST(request: Request) {
     prompt = prompt.map(message => message.role === "assistant"
       ? { ...message, content: stripAssistantThoughts(message.content, options.formats) } : message)
       .filter(message => message.role !== "assistant" || message.media || message.content.trim());
+    // Only read the bytes of media retained in this request, after context trimming.
+    const { inlineMedia, mediaHistory } = options.bonus;
+    let sentGroups = 0;
+    for (let i = prompt.length - 1; i >= 0; i--) {
+      const message = prompt[i];
+      if (!message.media) continue;
+      if (inlineMedia && (!mediaHistory || sentGroups < mediaHistory)) {
+        message.media = asFiles(message.media).map(resolveChatMedia);
+        sentGroups++;
+      } else {
+        message.media = undefined;
+        if (!message.content.trim()) message.content = "[Attachment omitted]";
+      }
+    }
     if (imageNotes) {
       const user = prompt.findLast(message => message.role === "user" && !message.example);
       if (user) {
-        const media = typeof user.media === "string" ? [user.media] : user.media ?? [];
+        const media = asFiles(user.media);
         user.content = [user.content, imageNotes].filter(Boolean).join("\n\n");
         user.media = [...images, ...media];
       } else {

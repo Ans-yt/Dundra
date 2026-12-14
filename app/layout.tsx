@@ -1,5 +1,8 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import "./gallery.css";
+import "./books.css";
+import "./preferences.css";
 
 export const metadata: Metadata = {
   icons: { icon: "/icons/dragon-d.svg" },

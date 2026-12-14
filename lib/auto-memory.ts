@@ -33,4 +33,6 @@ export const defaultAutoMemory: AutoMemory = {
   ],
 };
 
-export type MemoryStatus = { summary: string; bookId: string | null; running: boolean; error: string; details?: string };
+export type Summarize = (revision?: { covered: number; previous: string; summary: string }) => Promise<boolean>;
+export type SummaryCheckpoint = { through: number; summary: string };
+export type MemoryStatus = { covered: number; pending: number; total: number; entries: number; summary: string; bookId: string | null; running: boolean; error: string; details?: string };

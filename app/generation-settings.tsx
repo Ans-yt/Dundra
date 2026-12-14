@@ -6,7 +6,7 @@ import { networkProblem, type Problem } from "../lib/diagnostics";
 import { useEffect, useState, type FormEvent } from "react";
 import { defaultGeneration, generationRanges, type GenerationConfig, type GenerationNumber, type GenerationSettings } from "../lib/generation";
 
-const controls: Record<GenerationNumber, { label: string; detail: string; sliderStep?: number }> = {
+export const generationFields: Record<GenerationNumber, { label: string; detail: string; sliderStep?: number }> = {
   temperature: { label: "Temperature", detail: "Lower values make replies more focused. Higher values add variety." },
   maxOutput: { label: "Max output tokens", detail: "Limit replies to 50,000 tokens or fewer. Set to 0 to use the provider’s default.", sliderStep: 50 },
   contextSize: { label: "Context size", detail: "Estimated prompt budget, including instructions and recent messages. Use a size your model supports.", sliderStep: 1 },
@@ -17,7 +17,7 @@ const controls: Record<GenerationNumber, { label: string; detail: string; slider
 };
 
 function NumberControl({ name, value, change }: { name: GenerationNumber; value: number; change: (value: number) => void }) {
-  const { label, detail, sliderStep } = controls[name];
+  const { label, detail, sliderStep } = generationFields[name];
   const range = generationRanges[name];
   return <div className="generation-control">
     <label htmlFor={name}>{label}</label>
@@ -179,11 +179,11 @@ export function PromptSettings({ presets = false, promptsOnly = false, initialPr
       <h2>Instructions</h2>
       <p>A prompt assigned to the active model profile takes priority over the global prompt.</p>
       <details className="instruction-item">
-        <summary>Global prompt <small>{draft.globalPrompt ? "On" : "None"}</small></summary>
+        <summary id="global-prompt">Global prompt <small>{draft.globalPrompt ? "On" : "None"}</small></summary>
         <label>Global prompt<textarea value={draft.globalPrompt} maxLength={30000} rows={5} onChange={(event) => update("globalPrompt", event.target.value)} /></label>
       </details>
       <details className="instruction-item">
-        <summary>Prefill <small>{draft.prefill ? "On" : "Off"}</small></summary>
+        <summary id="prompt-prefill">Prefill <small>{draft.prefill ? "On" : "Off"}</small></summary>
         <label>Start each AI reply with<textarea value={draft.prefill} maxLength={2000} rows={3} onChange={(event) => update("prefill", event.target.value)} /></label>
         <p>Requires a provider that accepts an assistant prefix.</p>
       </details>

@@ -4,11 +4,34 @@ export function attachmentKinds(audio:boolean,video:boolean) {
 }
 export const attachmentLimit = 8 * 1024 * 1024;
 
-export function validAttachment(url: string, allowed: string[]) {
+export const attachmentCount = 8;
+export const batchLimit = 24 * 1024 * 1024;
+export const mediaRequestLimit = 42_000_000;
+export type Media = string | string[];
+export const asFiles = (media?: Media | null) => typeof media === "string" ? [media] : media ?? [];
+
+export function fileType(url: string) {
+  return url.startsWith("data:") ? url.slice(5, url.indexOf(";")) : new URLSearchParams(url.split("?")[1]).get("type") ?? "";
+}
+
+export function fileSize(url: string) {
+  if (!url.startsWith("data:")) return Number(new URLSearchParams(url.split("?")[1]).get("size"));
+  return (url.length - url.indexOf(",") - 1) * 3 / 4 - (url.endsWith("==") ? 2 : url.endsWith("=") ? 1 : 0);
+}
+
+export function validMedia(value: unknown, allowed: string[], existing?: Media): value is Media {
+  if (!Array.isArray(value) && typeof value !== "string") return false;
+  const files = asFiles(value);
+  return files.length > 0 && files.length <= attachmentCount
+    && files.every(url => typeof url === "string" && (asFiles(existing).includes(url) || validAttachment(url, allowed)))
+    && files.reduce((total, url) => total + fileSize(url), 0) <= batchLimit;
+}
+
+function validAttachment(url: string, allowed: string[]) {
   const comma = url.indexOf(",");
   if (!allowed.some(type => url.slice(0, comma) === "data:" + type + ";base64")) return false;
   const encoded = url.slice(comma + 1);
-  const bytes = encoded.length * 3 / 4 - (encoded.endsWith("==") ? 2 : encoded.endsWith("=") ? 1 : 0);
+  const bytes = fileSize(url);
   return bytes > 0 && bytes <= attachmentLimit && encoded.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(encoded);
 }
 

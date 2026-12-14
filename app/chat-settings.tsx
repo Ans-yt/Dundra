@@ -4,8 +4,10 @@ import { AppAlert } from "./alerts";
 import type { Problem } from "../lib/diagnostics";
 import { useRef, useState, type CSSProperties, type FormEvent, type PointerEvent } from "react";
 import { ArrowLeft, BookOpen, Check, ChevronDown, Grip, Palette, Plus, Settings2, SlidersHorizontal, Wrench, X } from "lucide-react";
-import { chatColors, chatFonts, chatMemoryLimit, customThinkingTag, customThinkingTagLimit, defaultChatText, generationControls, thinkingFormats, type ChatOptions, type ChatViewOptions } from "../lib/chat-options";
-import { generationRanges } from "../lib/generation";
+import { chatColors, chatFonts, chatMemoryLimit, customThinkingTag, customThinkingTagLimit, defaultChatText, thinkingFormats, type ChatOptions, type ChatViewOptions } from "../lib/chat-options";
+import { generationFields } from "./generation-settings";
+import { SettingHelp } from "./setting-help";
+import { generationRanges, type GenerationNumber } from "../lib/generation";
 import type { ChatPreferences } from "../lib/types";
 import { AdvancedControls } from "./advanced";
 import type { Advanced } from "../lib/tavern";
@@ -15,6 +17,7 @@ import { ModelSettingsForm } from "./model-settings";
 import { ChatBonusSettings } from "./chat-bonus-settings";
 import { TokenCount, useTokenCounter } from "./token-count";
 import { actionPromptLimit } from "../lib/chat-options";
+import { SummaryStatus } from "./summary-status";
 import { AdvancedMemory } from "./advanced-memory";
 import { LorebookEditor } from "./lorebooks";
 import { PresetDialog } from "./preset-dialog";
@@ -22,6 +25,7 @@ import { PresetDialog } from "./preset-dialog";
 export type ChatSettingsChange = Partial<ChatOptions> & { background?: string | null; profileId?: string | null };
 export type ChatViewPreview = { view: ChatViewOptions; background?: string | null };
 
+const generationOrder: GenerationNumber[] = ["maxOutput", "contextSize", "temperature", "topP", "topK", "repetitionPenalty", "frequencyPenalty"];
 const tabs = ["Settings", "Memory", "Customize", "Bonus"] as const;
 const tabIcons = { Settings: Settings2, Memory: BookOpen, Customize: Palette, Bonus: Wrench };
 const fontFamilies: Record<keyof typeof chatFonts, string> = {
@@ -46,7 +50,7 @@ export function ChatSettings({ preferences, advanced, chatId, locked, error, onC
   preferences: ChatPreferences; advanced: Advanced; chatId: string; locked: boolean; error: Problem | null; onClose: () => void;
   width: number; onWidth: (width: number) => void;
   onModelsChanged: (model: string | null) => Promise<boolean>;
-  onSummarize: () => Promise<boolean>;
+  onSummarize: import("../lib/auto-memory").Summarize;
   onSave: (changes: ChatSettingsChange) => Promise<boolean>; onPreview: (draft: ChatViewPreview | null) => void;
 }) {
   const [position, setPosition] = useState<{x: number; y: number; dock: "left" | "right" | "float"}>({ x: 0, y: 0, dock: "right" });
@@ -73,6 +77,24 @@ export function ChatSettings({ preferences, advanced, chatId, locked, error, onC
   const [background, setBackground] = useState<string | null>();
   const [saved, setSaved] = useState(false);
   const countTokens = useTokenCounter();
+  const opts = preferences.options;
+  const edited = {
+    Settings: generationOrder.some(key => generation[key] !== opts.generation[key]) ||
+      actionPrompts.continue.trim() !== opts.actionPrompts.continue || actionPrompts.impersonate.trim() !== opts.actionPrompts.impersonate,
+    Memory: memory.trim() !== opts.memory || authorNote.trim() !== opts.authorNote || noteDepth !== opts.noteDepth,
+    Customize: background !== undefined || JSON.stringify([view, formats]) !== JSON.stringify([opts.view, opts.formats]),
+    Bonus: JSON.stringify(bonus) !== JSON.stringify(opts.bonus),
+  };
+  function revertTab() {
+    setSaved(false);
+    if (tab === "Settings") { setGeneration(opts.generation); setActionPrompts(opts.actionPrompts); }
+    if (tab === "Memory") { setMemory(opts.memory); setAuthorNote(opts.authorNote); setNoteDepth(opts.noteDepth); }
+    if (tab === "Bonus") setBonus(opts.bonus);
+    if (tab === "Customize") {
+      setBackground(undefined); setView(opts.view); setFormats(opts.formats); setColorKey(null); setCustomColor(null);
+      setTagInput(""); setTagError(""); onPreview(null);
+    }
+  }
   const customTags = formats.customTags ?? [];
   const profiles = preferences.profiles.filter((profile) => profile.model);
   const image = background === undefined && preferences.background ? mediaUrl("background", chatId, preferences.background) : background;
@@ -167,7 +189,7 @@ export function ChatSettings({ preferences, advanced, chatId, locked, error, onC
   const dock = advanced.enabled ? position.dock : undefined;
   const floatingPosition = dock === "float" ? { "--drawer-x": position.x + "px", "--drawer-y": position.y + "px" } as CSSProperties : undefined;
   return <>{snap && <div className="chat-snap-preview" data-edge={snap} aria-hidden="true" />}
-    <aside className="chat-settings-drawer" onKeyDown={event => {
+    <aside className="chat-settings-drawer" data-unsaved={Object.values(edited).some(Boolean)} onKeyDown={event => {
       if (event.key !== "Tab" || event.target instanceof Element && event.target.closest("dialog")) return;
       const panel = event.currentTarget;
       if (panel.clientWidth < window.innerWidth - 2) return;
@@ -214,7 +236,7 @@ export function ChatSettings({ preferences, advanced, chatId, locked, error, onC
     <nav className="chat-settings-nav" aria-label="Chat settings sections">
       {tabs.map((value) => {
         const Icon = tabIcons[value];
-        return <button type="button" className="quiet" key={value} disabled={locked}
+        return <button type="button" className="quiet" key={value} disabled={locked} data-edited={edited[value]}
           aria-pressed={!(advanced.enabled && tools) && tab === value} onClick={() => { setTools(false); setTab(value); setEditingProfile(null); setSaved(false); }}><Icon aria-hidden="true" size={17}/>{value}</button>;
       })}
       {advanced.enabled && <button type="button" className="quiet" aria-pressed={tools} onClick={()=>{setTools(true);setEditingProfile(null);}}><SlidersHorizontal size={17} aria-hidden="true"/>Advanced</button>}
@@ -251,13 +273,16 @@ export function ChatSettings({ preferences, advanced, chatId, locked, error, onC
       <summary>Generation</summary>
       <p>Blank fields follow your global generation settings.</p>
       <div className="chat-number-grid">
-        {generationControls.map(({ key, label }) => <label key={key}>{label}
-          <input type="number" {...generationRanges[key]} placeholder={String(preferences.generationDefaults[key])}
+        {generationOrder.map(key => <div key={key} className="memory-number">
+          <div><label htmlFor={"chat-" + key}>{generationFields[key].label}</label>
+            <SettingHelp label={generationFields[key].label}>{generationFields[key].detail}</SettingHelp>
+          </div>
+          <input id={"chat-" + key} type="number" {...generationRanges[key]} placeholder={String(preferences.generationDefaults[key])}
             value={generation[key] ?? ""} onChange={(event) => {
               setGeneration({ ...generation, [key]: event.target.value === "" ? undefined : event.target.valueAsNumber });
               setSaved(false);
             }} disabled={locked} />
-        </label>)}
+        </div>)}
       </div>
       <button type="button" className="quiet chat-reset-text" disabled={locked} onClick={() => { setGeneration({}); setSaved(false); }}>Use global settings</button>
     </details>
@@ -273,13 +298,14 @@ export function ChatSettings({ preferences, advanced, chatId, locked, error, onC
     {tab === "Memory" && <section className="chat-settings-card">
       <div className="chat-settings-section-title memory-drawer-head">
         <h3>Memory</h3>
-        <button type="button" className="secondary" onClick={() => setAdvancedMemory(true)}><SlidersHorizontal size={15} /> Advanced</button>
+        <button type="button" className="secondary" onClick={() => setAdvancedMemory(true)}><SlidersHorizontal size={15} /> Advanced memory</button>
       </div>
-      <div className="chat-settings-section-title"><label htmlFor="chat-memory">Chat summary</label>
+      <SummaryStatus {...{ chatId, preferences, locked, error }} summarize={onSummarize} openBook={setMemoryBook} />
+      <div className="chat-settings-section-title"><label htmlFor="chat-memory">Pinned summary</label>
         <TokenCount value={countTokens ? countTokens(memory.trim()) : null} label="Summary" />
       </div>
-      <p id="chat-memory-help">Write down story details you want the model to remember. Your saved summary is sent with every request in this chat.</p>
-      <textarea id="chat-memory" aria-describedby="chat-memory-help" placeholder="What has happened so far?" rows={10} value={memory} maxLength={chatMemoryLimit}
+      <p id="chat-memory-help">Keep important facts in every reply. Automatic summaries won’t overwrite these notes.</p>
+      <textarea id="chat-memory" aria-describedby="chat-memory-help" placeholder="What has happened so far?" rows={5} value={memory} maxLength={chatMemoryLimit}
         disabled={locked} onChange={(event) => { setMemory(event.target.value); setSaved(false); }} />
       <label>Author’s note<textarea rows={3} maxLength={chatMemoryLimit} value={authorNote} disabled={locked} onChange={event => { setAuthorNote(event.target.value); setSaved(false); }} /></label>
       <label>Insertion depth<input type="number" min={0} max={100} required value={noteDepth} onChange={event => { setNoteDepth(event.target.valueAsNumber); setSaved(false); }} /><small>0 places the note after the latest message.</small></label>
@@ -369,15 +395,16 @@ export function ChatSettings({ preferences, advanced, chatId, locked, error, onC
     </form>}
     {!(advanced.enabled && tools) && (!editingProfile || error) && <div className="chat-settings-footer">
       {error && <AppAlert className="chat-settings-error" {...error} />}
-      {saved && <p role="status">Saved.</p>}
+      {saved && !edited[tab] && <p role="status">Saved.</p>}
+      {edited[tab] && !editingProfile && <button type="button" className="quiet" onClick={revertTab} disabled={locked}>Revert changes</button>}
       {!editingProfile && <button type="submit" form="chat-settings-form" className="primary" disabled={locked}>Save {tab === "Memory" ? "memory" : tab === "Customize" ? "customization" : tab === "Bonus" ? "bonus settings" : "settings"}</button>}
     </div>}
   </aside>
-    {advancedMemory && <AdvancedMemory preferences={preferences} locked={locked} error={error} summarize={onSummarize}
+    {advancedMemory && <AdvancedMemory chatId={chatId} preferences={preferences} locked={locked} error={error} summarize={onSummarize}
       close={() => setAdvancedMemory(false)} save={autoMemory => onSave({ autoMemory })}
-      openBook={id => { setAdvancedMemory(false); setMemoryBook(id); }} />}
-    {memoryBook && <PresetDialog title="Lorebook memory" close={() => { setMemoryBook(undefined); setAdvancedMemory(true); }}>
-      <LorebookEditor chatId={chatId} initialBook={memoryBook} />
+      openBook={setMemoryBook} />}
+    {memoryBook && <PresetDialog title="Lorebook memory" close={() => setMemoryBook(undefined)}>
+      <LorebookEditor memoryOnly chatId={chatId} initialBook={memoryBook} />
     </PresetDialog>}
   </>;
 }

@@ -2,7 +2,7 @@
 
 import { Plus, X } from "lucide-react";
 import { SettingHelp, SettingsSwitch } from "./setting-help";
-import { allowsFunctions, postProcessingModes, type ChatBonus, type CustomHeader } from "../lib/chat-bonus";
+import { allowsFunctions, mediaHistoryLimits, postProcessingModes, type ChatBonus, type CustomHeader } from "../lib/chat-bonus";
 
 export function ChatBonusSettings({ bonus, endpoint, disabled, change }: {
   bonus: ChatBonus; endpoint?: string; disabled: boolean; change: (settings: ChatBonus) => void;
@@ -60,6 +60,12 @@ export function ChatBonusSettings({ bonus, endpoint, disabled, change }: {
         checked={bonus[key] && (key !== "functionCalling" || allowsFunctions(bonus.postProcessing))}
         disabled={disabled || (key === "functionCalling" && !allowsFunctions(bonus.postProcessing))}
         onChange={checked => modify({ [key]: checked })} />)}
+      <div className="bonus-explained"><div><label htmlFor="bonus-media-history">Media history</label>
+        <SettingHelp label="media history">Send files from the most recent messages with attachments. Older text stays in context and all files stay in chat.</SettingHelp></div>
+        <select id="bonus-media-history" value={bonus.mediaHistory} disabled={disabled || !bonus.inlineMedia}
+          onChange={event => modify({ mediaHistory: Number(event.target.value) })}>
+          {mediaHistoryLimits.map(n => <option key={n} value={n}>{n === 0 ? "All in context" : n === 1 ? "Last message with files" : `Last ${n} messages with files`}</option>)}
+        </select></div>
       <div className="bonus-explained"><div><label htmlFor="bonus-image-quality">Inline image quality</label>
         <SettingHelp label="inline image quality">High quality preserves more image detail and may use more tokens.</SettingHelp></div>
         <select id="bonus-image-quality" value={bonus.imageQuality} disabled={disabled || !bonus.inlineMedia}

@@ -11,13 +11,15 @@ export type ChatBonus = {
   messageLimit: number; streamingFps: number; examples: "normal" | "keep" | "strip"; imageSwipe: "generate" | "rollover";
   smoothStreaming: boolean; streamFade: boolean; fixedAvatars: boolean; postProcessing: PostProcessing;
   continuePrefill: boolean; squashSystem: boolean; functionCalling: boolean; interleavedThinking: boolean;
-  inlineMedia: boolean; imageQuality: "auto" | "low" | "high"; seed: number | null;
+  inlineMedia: boolean; mediaHistory: number; imageQuality: "auto" | "low" | "high"; seed: number | null;
   headers: CustomHeader[]; headerOrigin?: string;
 };
 
+export const mediaHistoryLimits = [0, 1, 3, 5, 10, 20];
+
 export const defaultChatBonus: ChatBonus = {
   continuePrefill: false, squashSystem: false, functionCalling: false, interleavedThinking: false,
-  inlineMedia: true, imageQuality: "auto", seed: null,
+  inlineMedia: true, mediaHistory: 0, imageQuality: "auto", seed: null,
   messageLimit: 0, streamingFps: 30, examples: "normal", imageSwipe: "generate",
   smoothStreaming: false, streamFade: false, fixedAvatars: false, postProcessing: "none", headers: [],
 };

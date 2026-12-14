@@ -3,8 +3,9 @@
 import { AppAlert } from "./alerts";
 import type { Problem } from "../lib/diagnostics";
 import { useState, type FormEvent } from "react";
-import { BookOpen, Plus, RefreshCw } from "lucide-react";
-import { memoryLimits, memoryPromptLimit, type AutoMemory } from "../lib/auto-memory";
+import { SummaryStatus } from "./summary-status";
+import { Plus, RotateCcw, Trash2 } from "lucide-react";
+import { defaultAutoMemory, type Summarize, memoryLimits, memoryPromptLimit, type AutoMemory } from "../lib/auto-memory";
 import type { ChatPreferences } from "../lib/types";
 import { PresetDialog } from "./preset-dialog";
 import { SettingHelp, SettingsSwitch } from "./setting-help";
@@ -16,15 +17,15 @@ const tokenFields = [
   { key: "suggested", label: "Suggested output", help: "Asks the model to aim for this length. Use 0 for no suggestion." },
 ] as const;
 
-export function AdvancedMemory({ preferences, locked, error, close, save, summarize, openBook }: {
-  preferences: ChatPreferences; locked: boolean; error: Problem | null; close: () => void;
-  save: (value: AutoMemory) => Promise<boolean>; summarize: () => Promise<boolean>; openBook: (id: string) => void;
+export function AdvancedMemory({ chatId, preferences, locked, error, close, save, summarize, openBook }: {
+  chatId: string; preferences: ChatPreferences; locked: boolean; error: Problem | null; close: () => void;
+  save: (value: AutoMemory) => Promise<boolean>; summarize: Summarize; openBook: (id: string) => void;
 }) {
   const [draft, setDraft] = useState(preferences.options.autoMemory);
-  const status = preferences.memoryStatus;
   const changed = JSON.stringify(draft) !== JSON.stringify(preferences.options.autoMemory);
   const [saveError, setSaveError] = useState("");
   const template = draft.templates.find(item => item.id === draft.templateId)!;
+  const original = defaultAutoMemory.templates.find(item => item.id === template.id);
   const profiles = preferences.profiles;
   const change = (patch: Partial<AutoMemory>) => { setDraft(current => ({ ...current, ...patch })); setSaveError(""); };
 
@@ -38,24 +39,10 @@ export function AdvancedMemory({ preferences, locked, error, close, save, summar
   }
 
   return <PresetDialog title="Advanced memory" close={close}>
-    <form className="memory-form" onSubmit={submit}>
+    <form className="memory-form" data-unsaved={changed} onSubmit={submit}>
       <div className="memory-form-body">
         <section className="memory-settings-section">
-          <div className="memory-run-title"><h3>Summary status</h3>
-            <div className="transfer-actions">
-              {status.bookId && <button type="button" className="secondary" onClick={() => openBook(status.bookId!)}><BookOpen size={15} /> View memories</button>}
-              <button type="button" className="secondary" disabled={locked || changed || status.running}
-                onClick={() => void summarize()}><RefreshCw size={15} /> Summarize now</button>
-            </div>
-          </div>
-          {(status.running || changed || (!status.summary && !status.error)) && <small className="memory-status" role="status">
-            {status.running ? "Writing a summary…" : changed ? "Save your changes before summarizing." : "No summary yet."}
-          </small>}
-          {!status.running && status.error && <AppAlert message={status.error} details={status.details} />}
-          {!status.running && status.summary && preferences.options.autoMemory.book && !status.bookId && <small className="memory-status">
-            No lorebook memories yet. The summary model adds one when it finds a new event with searchable keywords.
-          </small>}
-          {status.summary && <details className="memory-summary-preview"><summary>Latest generated summary</summary><p>{status.summary}</p></details>}
+          <SummaryStatus {...{ chatId, preferences, locked, changed, error, summarize, openBook }} />
         </section>
         <section className="memory-settings-section">
           <SettingsSwitch label="Automatic summaries" checked={draft.enabled} disabled={locked} onChange={enabled => change({ enabled })} />
@@ -76,10 +63,18 @@ export function AdvancedMemory({ preferences, locked, error, close, save, summar
         </section>
         <section className="memory-settings-section">
           <div className="chat-settings-section-title"><h3>Summary prompt</h3>
+            <div className="transfer-actions">
+            {original ? <button type="button" className="quiet" disabled={locked || (original.name === template.name && original.prompt === template.prompt)}
+              onClick={() => change({ templates: draft.templates.map(item => item.id === template.id ? original : item) })}><RotateCcw size={14}/> Reset</button>
+              : <button type="button" className="quiet danger" disabled={locked || draft.templates.length < 2}
+                onClick={() => {
+                  const templates = draft.templates.filter(item => item.id !== template.id);
+                  change({ templateId: templates[0].id, templates });
+                }}><Trash2 size={14}/> Remove</button>}
             <button type="button" className="secondary" disabled={locked || draft.templates.length >= 24} onClick={() => {
               const id = crypto.randomUUID();
               change({ templateId: id, templates: [...draft.templates, { id, name: "New prompt", prompt: template.prompt }] });
-            }}><Plus size={15} /> New</button>
+            }}><Plus size={15} /> New</button></div>
           </div>
           <div className="chat-number-grid">
             <label>Template<select value={template.id} disabled={locked} onChange={event => change({ templateId: event.target.value })}>
