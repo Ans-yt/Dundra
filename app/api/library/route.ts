@@ -8,6 +8,7 @@ import { readChatOptions } from "../../../lib/chat-options-input";
 import { attachmentKinds, mediaRequestLimit, validMedia } from "../../../lib/attachment";
 import { readImage } from "../../../lib/media";
 import sharp from "sharp";
+import { hasUnclosedPlan, unclosedPlanMessage } from "../../../lib/plans";
 import { summarizeChat } from "../../../lib/summarize-chat";
 import { after } from "next/server";
 
@@ -73,6 +74,7 @@ export async function POST(request: Request) {
         const edited = current && index >= 0 ? applyRules(withScopedRules(connectionAdvanced(chatModelConnection(id).connection.presetName),originalFields(current.chat.character_id).regex_scripts),content,current.messages[index].role==="user"?1:2,"save",current.messages.length-1-index,current.chat.persona || "you",current.chat.character,true) : content;
         const media = body.media;
         const message = current?.messages[index];
+        if (message?.role === "user" && hasUnclosedPlan(edited)) throw new RequestError(unclosedPlanMessage);
         if (media != null) {
           const cfg = connectionAdvanced(chatModelConnection(id).connection.presetName);
           const user = message?.role === "user";

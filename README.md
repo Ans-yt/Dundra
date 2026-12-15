@@ -47,6 +47,14 @@ In **Settings → Model**, enter your OpenAI-compatible provider’s base URL, t
 - In a chat, open **Memory → Advanced** to turn on automatic summaries or **Lorebook memory**. Use **Review** to edit the current summary or reuse one of the last 12 versions. When you change an earlier message, Dundra rolls back affected summaries and generated memories. Memories you saved yourself stay in the book.
 - With Lorebook memory on, choose **Save to lorebook memory** under a message to save a detail and set its trigger words.
 
+## Maps and floor plans
+
+Paste a complete HTML or SVG block into your message and choose **Send a plan caption instead of HTML**. Describe the layout, check the token estimate, and choose **Apply**. Use a blank line between separate plans. You can also add or change captions when editing a sent message.
+
+Dundra keeps the source in chat and in JSONL exports. The model gets the caption and your surrounding text for replies and summaries. Mention any distances, locked doors, or connections the model should know. Without a caption the original HTML goes to the model. Existing `<figure data-plan="…">` blocks work without a regex script.
+
+Hover over a rendered block or tap its corner button to pop it out. Drag the title bar to move it, resize from the bottom right, or use the arrow keys while the corresponding control has focus. Choose **Return to chat** to dock it. HTML, SVG and CSS work inside the sandbox. Scripts stay disabled.
+
 ## Sending files
 
 Drop, paste, or select up to eight files in the composer or message editor. Each file can be up to 8 MiB, with 24 MiB total per message. Select an image to zoom, browse, or download it. Unsent drafts stay available when you switch chats until you reload or close the page.

@@ -6,6 +6,8 @@ import { BookPlus, ChevronDown, Timer, ChevronLeft, ChevronRight, ChevronsRight,
 import Markdown, { type Components } from "react-markdown";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
+import { hasUnclosedPlan, planContext } from "../lib/plans";
+import { PlanControl } from "./plan-control";
 import { HtmlFragment } from "./message-html";
 import type {Root as MarkdownRoot} from "mdast";
 import type {PluggableList} from "unified";
@@ -215,6 +217,7 @@ export const ChatMessage = memo(function ChatMessage({ message, speaker, charact
         }
       }}>
         {attachment.preview}
+        {isPlayer && <PlanControl text={draft} change={setDraft} disabled={locked} limit={2_000_000}/>}
         <textarea onPaste={attachment.paste} onKeyDown={event => {
           if (event.key === "Escape" && !locked) { attachment.reset(); setEditing(false); }
           if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) event.currentTarget.form?.requestSubmit();
@@ -222,7 +225,7 @@ export const ChatMessage = memo(function ChatMessage({ message, speaker, charact
           rows={Math.min(12, Math.max(4, draft.split("\n").length + 1))} maxLength={2_000_000} disabled={locked} autoFocus />
         {colorfulEditing && <div className="chat-edit-preview" aria-label="Formatted preview"><MessageMarkdown content={expandNames(draft, character, player)} /></div>}
         <div>{attachment.picker}<button className="quiet" type="button" onClick={() => { attachment.reset(); setEditing(false); }} disabled={locked}>Cancel</button>
-          <button className="primary" disabled={locked || attachment.reading || (!draft.trim() && !attachment.urls)}>Save message</button></div>
+          <button className="primary" disabled={locked || attachment.reading || (isPlayer && hasUnclosedPlan(draft)) || (!draft.trim() && !attachment.urls)}>Save message</button></div>
       </form> : <>
         {rendered.trim() && <MessageMarkdown content={rendered} />}
         {pending && actions && !isPlayer && <p className="chat-variants" aria-label={`Reply ${variant} of ${count}`}>{variant} / {count}</p>}
@@ -233,7 +236,7 @@ export const ChatMessage = memo(function ChatMessage({ message, speaker, charact
             onClick={() => { if (!navigator.clipboard) { setCopyStatus("Clipboard unavailable."); return; } navigator.clipboard.writeText(rendered).then(() => setCopyStatus("Copied."), () => setCopyStatus("Could not copy.")); }}>
             <Copy size={15} aria-hidden="true" /></button>
           {actions.remember && rendered.trim() && <button type="button" className="quiet" title="Save to lorebook memory" aria-label="Save to lorebook memory" disabled={locked}
-            onClick={() => actions.remember?.(rendered.trim())}><BookPlus size={15} aria-hidden="true" /></button>}
+            onClick={() => actions.remember?.((isPlayer ? planContext(rendered) : rendered).trim())}><BookPlus size={15} aria-hidden="true" /></button>}
           <button type="button" className="quiet" title="Fork into new chat" aria-label="Fork into new chat" disabled={locked}
             onClick={() => actions.fork(message.id)}><GitFork size={15} aria-hidden="true" /></button>
           <button type="button" className="quiet danger" title="Delete from this message" aria-label={"Delete " + speaker + " message"} disabled={locked}

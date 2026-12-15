@@ -1,5 +1,6 @@
 import type { ThinkingFormats } from "./chat-options";
 import type { Message, Persona } from "./types";
+import { planContext } from "./plans";
 import { separateThoughtDetails } from "./message-markup";
 
 export function expandNames(text: string, character: string, player: string) {
@@ -52,7 +53,7 @@ export function thinkingSplitter(formats: ThinkingFormats) {
 }
 
 export function chatHistoryText(message: Message, formats: ThinkingFormats, character: string, player: string) {
-  const text = message.role === "assistant" ? stripAssistantThoughts(message.content, formats) : message.content;
+  const text = message.role === "assistant" ? stripAssistantThoughts(message.content, formats) : planContext(message.content);
   return expandNames(text, character, message.player ? message.player.name || "you" : player);
 }
 

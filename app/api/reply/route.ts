@@ -1,6 +1,7 @@
 import { workspaceRequest } from "../../../lib/access";
 import { applyRules, withScopedRules } from "../../../lib/regex-server";
 import { presetSettings } from "../../../lib/tavern";
+import { hasUnclosedPlan, planContext, planSourceLimit, unclosedPlanMessage } from "../../../lib/plans";
 import { activeLore } from "../../../lib/lore-activation";
 import { withEmbeddedLore } from "../../../lib/lorebook";
 import { asFiles, attachmentKinds, mediaRequestLimit, validMedia } from "../../../lib/attachment";
@@ -46,7 +47,12 @@ export async function POST(request: Request) {
     }
     const media = files || undefined;
     const rule = (s:string,p:number,stage:"save"|"prompt",depth=0) => applyRules(cfg,s,p,stage,depth,player?.name || "you",chatName);
-    const action: ReplyAction | undefined = mode === "impersonate" ? undefined : mode === "send" ? { mode, media, input: rule(field(body, "message", 8_000, !media),1,"save") } : { mode, messageId: target.id };
+    const action: ReplyAction | undefined = mode === "impersonate" ? undefined : mode === "send" ? { mode, media, input: rule(field(body, "message", planSourceLimit, !media),1,"save") } : { mode, messageId: target.id };
+    if (action?.mode === "send" && hasUnclosedPlan(action.input)) throw new RequestError(unclosedPlanMessage);
+    const outgoing = action?.mode === "send" ? planContext(action.input) : "";
+    if (action?.mode === "send" && action.input.length > 8000 && outgoing.length > 8000) {
+      throw new RequestError("Keep the message under 8,000 characters after replacing HTML plans with captions.");
+    }
     const generation = generationConfig();
     const options = chatOptions(id);
     if (mode === "send" && media && !options.bonus.inlineMedia && action?.mode === "send" && !action.input.trim()) {
@@ -64,7 +70,7 @@ export async function POST(request: Request) {
     const history = (mode === "send" || mode === "impersonate" ? current.messages : current.messages.slice(0, targetIndex + Number(mode === "continue")))
       .map((message,i,list) => ({ ...message, content: rule(chatHistoryText(message, options.formats, chatName, player?.name || "you"),message.role==="user"?1:2,"prompt",list.length-i-1) }));
     const continuePrompt = options.actionPrompts.continue || (typeof preset?.continue_nudge_prompt === "string" && preset.continue_nudge_prompt) || "**continue this scene.**";
-    const input = action?.mode === "send" ? rule(expand(action.input),1,"prompt") : mode === "impersonate" ? (history.length ? null : "") : mode === "continue" && options.bonus.continuePrefill ? null : mode === "continue" ? expand(continuePrompt)
+    const input = action?.mode === "send" ? rule(expand(outgoing),1,"prompt") : mode === "impersonate" ? (history.length ? null : "") : mode === "continue" && options.bonus.continuePrefill ? null : mode === "continue" ? expand(continuePrompt)
       : history.at(-1)?.role === "user" ? null : "Begin the scene with an opening message.";
     const ordered = Boolean(preset?.prompt_order?.length);
     const linkedBooks = linkedChatLorebooks(current.chat);

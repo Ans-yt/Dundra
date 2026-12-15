@@ -13,6 +13,8 @@ import { attachmentKinds, type Media } from "../lib/attachment";
 import type { Advanced } from "../lib/tavern";
 import { useChatAttachment, type DraftFile } from "./chat-attachment";
 import { Pencil, UserPen } from "lucide-react";
+import { hasUnclosedPlan, planContext, planSourceLimit } from "../lib/plans";
+import { PlanControl } from "./plan-control";
 import { ChatMessage } from "./chat-message";
 import { mediaUrl } from "./media";
 import { ChatPersonaPicker, type PersonaDraft } from "./chat-persona-picker";
@@ -97,7 +99,9 @@ export function ChatWorkspace({ session, advanced, personas, draft, mediaDrafts,
   const allowed = useMemo(() => attachmentKinds(advanced.enabled && advanced.audio, advanced.enabled && advanced.video),
     [advanced.enabled, advanced.audio, advanced.video]);
   const attachment = useChatAttachment(allowed, locked, undefined, { key: chat.id, values: mediaDrafts });
-  const canSend = Boolean(provider.model && !locked && !attachment.reading && (draft.trim() || (bonus.inlineMedia && attachment.urls)));
+  const promptDraft = useMemo(() => planContext(draft), [draft]);
+  const incompletePlan = useMemo(() => hasUnclosedPlan(draft), [draft]);
+  const canSend = Boolean(!incompletePlan && promptDraft.trim().length <= 8000 && provider.model && !locked && !attachment.reading && (draft.trim() || (bonus.inlineMedia && attachment.urls)));
   async function send() {
     if (canSend && await onReply("send", undefined, attachment.urls)) attachment.reset();
   }
@@ -219,7 +223,7 @@ export function ChatWorkspace({ session, advanced, personas, draft, mediaDrafts,
           {subtitle && <p>{subtitle}</p>}
         </div>
         <div className="chat-provider">
-          <LoreLinks scope="chat" warning={preferences.loreWarning} draft={draft} matches={preferences.loreMatches} id={chat.id} contextKey={JSON.stringify([chat.persona_id, preferences.options.autoMemory.book, preferences.memoryStatus.bookId])} disabled={locked} />
+          <LoreLinks scope="chat" warning={preferences.loreWarning} draft={promptDraft} matches={preferences.loreMatches} id={chat.id} contextKey={JSON.stringify([chat.persona_id, preferences.options.autoMemory.book, preferences.memoryStatus.bookId])} disabled={locked} />
           {provider.model && <span className="chat-provider-name" title={provider.name + " · " + provider.model}><Cpu size={14} aria-hidden="true" /><span>{provider.name}</span></span>}
           <details className="chat-provider-menu" ref={menu} onToggle={(event) => {
             setPanelOpen(event.currentTarget.open);
@@ -299,7 +303,9 @@ export function ChatWorkspace({ session, advanced, personas, draft, mediaDrafts,
         {preview?.mode !== "send" && attachment.preview}
         {preview?.mode !== "send" && attachment.urls && !bonus.inlineMedia &&
           <small className="local-media-hint">Only you can see these files. Turn on “Send inline media” in Bonus to share them with the model.</small>}
-        <textarea onPaste={attachment.paste} ref={input} aria-label="Your message" placeholder="Enter to send · Shift+Enter for a new line" rows={1} maxLength={8000}
+        <PlanControl text={draft} change={onDraft} disabled={locked} limit={planSourceLimit}/>
+        {promptDraft.trim().length > 8000 && <small role="alert" className="local-media-hint">Add a caption or shorten the message. The model can receive 8,000 characters per message.</small>}
+        <textarea onPaste={attachment.paste} ref={input} aria-label="Your message" placeholder="Enter to send · Shift+Enter for a new line" rows={1} maxLength={planSourceLimit}
           readOnly={locked} value={draft} onChange={(event) => onDraft(event.target.value)} onKeyDown={(event) => {
             if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault();

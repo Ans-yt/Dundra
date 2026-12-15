@@ -1,0 +1,73 @@
+.html-host { position: relative; }
+
+.plan-control { display: flex; min-width: 0; padding: 3px 4px; }
+.plan-control button {
+  display: inline-flex; align-items: center; gap: 7px; color: var(--violet);
+  max-width: 100%; padding: 6px 9px; font-size: .8125rem; border-radius: var(--field-radius);
+  background: var(--active-fill); transition: color .15s, background-color .15s;
+}
+.plan-control button:hover { color: var(--ink); background: var(--raised); }
+.plan-control button span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.plan-control button svg { flex: none; }
+.preset-dialog.plan-dialog { width: min(490px, calc(100vw - 24px)); }
+.plan-fields { display: grid; grid-template-columns: minmax(0,1fr); gap: 14px; padding: 16px; }
+.plan-fields p, .plan-fields small { color: var(--muted); font-size: .875rem; line-height: 1.5; }
+.plan-fields p[role="alert"] { color: var(--danger-ink); }
+.plan-fields label { display: grid; gap: 6px; min-width: 0; font-size: .875rem; font-weight: 600; }
+.plan-fields :is(textarea,select) {
+  width: 100%; min-width: 0; padding: 9px 10px; font-weight: 400; resize: vertical;
+  color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: var(--field-radius);
+}
+.plan-fields section > div { display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; font-size: .875rem; }
+.plan-fields pre {
+  padding: 11px; margin-top: 6px; border-radius: var(--field-radius); color: var(--muted);
+  font: .825rem/1.5 monospace; background: var(--page); white-space: pre-wrap; overflow-wrap: anywhere;
+  max-height: 18vh; overflow-y: auto;
+}
+
+.html-host button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  min-width: 32px; height: 32px; color: var(--muted); border-radius: var(--field-radius);
+  font: 600 13px/1 var(--interface-font); transition: color .15s, background-color .15s, opacity .15s;
+}
+.html-host .html-detach {
+  padding: 0 8px; border: 1px solid var(--line); background: var(--masthead);
+}
+.html-host .html-detach[aria-expanded="false"] {
+  position: absolute; z-index: 1; top: 4px; right: 4px; box-shadow: 0 2px 6px #0002;
+}
+.html-float {
+  position: fixed; inset: auto; margin: 0; padding: 0; box-sizing: border-box;
+  display: flex; flex-direction: column; overflow: hidden; z-index: 75;
+  color: inherit; background: var(--page); border: 1px solid var(--plum-line);
+  border-radius: var(--theme-panel-radius); box-shadow: 0 16px 54px #0005, 0 3px 10px #0002;
+}
+.html-float[data-expanded="true"] { inset: 8px; width: auto; height: auto; }
+.html-float .message-html { min-height: 0; flex: 1 1 0; height: 0 !important; }
+.html-float-bar {
+  display: flex; align-items: center; gap: 3px; padding: 4px 5px;
+  background: var(--masthead); border-bottom: 1px solid var(--line);
+}
+.html-float-bar .html-grip {
+  justify-content: flex-start; padding-left: 8px; flex: 1; cursor: grab; touch-action: none;
+  user-select: none; letter-spacing: .05em; font-size: 11px;
+}
+.html-float-bar .html-grip:active { cursor: grabbing; }
+.html-float[data-expanded="true"] .html-grip { cursor: default; }
+.html-host .html-resize {
+  position: absolute; bottom: 0; right: 0; cursor: nwse-resize; touch-action: none;
+  border-radius: 0; background: linear-gradient(135deg, transparent 56%, var(--masthead) 58%);
+}
+.html-resize::after {
+  content: ""; position: absolute; bottom: 4px; right: 4px; width: 10px; height: 10px;
+  border: solid currentColor; border-width: 0 2px 2px 0; border-bottom-right-radius: 3px;
+}
+@media (hover:hover) {
+  .html-host:not(:hover,:focus-within) .html-detach[aria-expanded="false"] { opacity: 0; }
+  .html-host button:hover { color: var(--violet); }
+  .html-float-bar button:not(.html-grip):hover, .html-host .html-detach:hover { background: var(--active-fill); }
+}
+@media (prefers-reduced-motion:no-preference) {
+  :root:not([data-motion="reduced"]) .html-float { animation: html-float-in .16s var(--ease-settle); }
+}
+@keyframes html-float-in { from { opacity: .6; transform: translateY(3px) scale(.99); } }

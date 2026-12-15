@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { activeLore } from "../../../lib/lore-activation";
 import { countTextTokens } from "../../../lib/tokens";
+import { planContext } from "../../../lib/plans";
 import { chatHistoryText } from "../../../lib/chat-text";
 import { workspaceRequest } from "../../../lib/access";
 import { fields, field, failure, RequestError } from "../../../lib/http";
@@ -16,7 +17,7 @@ function version(book: Lorebook) {
 }
 
 function testKeys(book: Lorebook, body: Record<string, unknown>): LoreResult {
-  const sample = field(body, "sample", 8000);
+  const sample = planContext(field(body, "sample", 8000));
   const chatId = field(body, "chat", 64);
   const session = chatId ? conversation(chatId, false) : undefined;
   if (chatId && !session) throw new RequestError("Chat not found.", 404);
