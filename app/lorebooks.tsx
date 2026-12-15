@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { BookOpen, ChevronDown, ChevronRight, Copy, Download, FlaskConical, Image as ImageIcon, Pencil, Plus, Search, Trash2, Undo2, Upload, X } from "lucide-react";
+import { ClipboardPaste, BookOpen, ChevronDown, ChevronRight, Copy, Download, FlaskConical, Image as ImageIcon, Pencil, Plus, Search, Trash2, Undo2, Upload, X } from "lucide-react";
 import { blankLoreEntry, lorebookFileLimit, loreEntryLimit, type Lorebook, type LoreEntry, type LoreResult, type LoreScope } from "../lib/lorebook";
 import { AppAlert } from "./alerts";
 import { readResponse } from "./request";
@@ -202,7 +202,41 @@ export function LorebookEditor({ chatId, initialBook, initialEntry, sample = "",
     else next();
   }
 
+  const [paste, setPaste] = useState<string | null>(null);
+  const [pasteError, setPasteError] = useState<Problem | null>(null);
+
+  async function importBook(text: string, filename?: string) {
+    if (new Blob([text]).size >= lorebookFileLimit) throw Error("Choose a lorebook under 12 MB.");
+    const raw = text.trim();
+    if (!raw) throw Error("Paste some text or a lorebook export.");
+    const fence = /^```(?:json)?\s*\n([\s\S]*?)\n```$/i.exec(raw);
+    const content = fence ? fence[1].trim() : raw;
+    let source: unknown;
+    if (filename !== undefined || fence || /^(?:\{|\[\s*(?:\{|\]|$))/.test(content)) {
+      try { source = JSON.parse(content); }
+      catch { throw Error("Invalid JSON. Check the quotes, commas and closing brackets."); }
+    } else {
+      if (content.length > 20_000) throw Error("Plain text is limited to 20,000 characters per entry. Split the text or paste a JSON lorebook.");
+      const name = content.split(/\r?\n/, 1)[0].replace(/^#+\s*/, "").slice(0, 80) || "Pasted lore";
+      source = { name, entries: [{ ...blankLoreEntry(), name, content, constant: true }] };
+    }
+    const imported = await read<Lorebook>("", { action: "save", book: source, filename: filename ?? "Pasted lorebook" });
+    selectBook(imported);
+    changed();
+    onSaved?.(imported);
+    setStatus("Lorebook imported.");
+  }
+
+  function importPaste(text: string) {
+    guard(() => void perform(async () => {
+      setPasteError(null);
+      try { await importBook(text); }
+      catch (cause) { setPasteError(networkProblem(cause, "Paste lorebook")); }
+    }));
+  }
+
   function selectBook(item?: Lorebook, entry?: string) {
+    setPaste(null); setPasteError(null);
     setBook(item); setOriginal(item); setOpenEntry(entry); setQuery(""); setMode("all");
     setLimit(Math.max(60, (item?.entries.findIndex(row => row.id === entry) ?? -1) + 1));
     setTestOpen(false); setResult(undefined); setOrder("book"); setUndo(undefined);
@@ -308,16 +342,37 @@ export function LorebookEditor({ chatId, initialBook, initialEntry, sample = "",
             if (!file) return;
             guard(() => void perform(async () => {
               if (file.size >= lorebookFileLimit) throw Error("Choose a JSON file under 12 MB.");
-              let source: unknown;
-              try { source = JSON.parse((await file.text()).replace(/^\uFEFF/, "")); }
-              catch { throw Error("This file is not valid JSON. Choose a lorebook JSON export."); }
-              const imported = await read<Lorebook>("", { action: "save", book: source, filename: file.name.replace(/\.json$/i, "").slice(0, 100) });
-              selectBook(imported); changed(); onSaved?.(imported); setStatus("Lorebook imported.");
+              await importBook(await file.text(), file.name.replace(/\.json$/i, "").slice(0, 100));
             }));
           }} />
         </label>
+        <button type="button" className="secondary" disabled={busy} aria-expanded={paste !== null}
+          onClick={() => { setPasteError(null); setPaste(paste === null ? "" : null); }}>
+          <ClipboardPaste size={16}/> Paste
+        </button>
       </div>
       </div>
+      {paste !== null && <div className="lore-paste">
+        <label>Paste a lorebook
+          <small>Paste to import immediately. JSON keeps its entries. Plain text creates one always-active entry.</small>
+          <textarea autoFocus rows={4} spellCheck={false} aria-label="Paste a lorebook" disabled={busy}
+            placeholder="Paste JSON or text here…" value={paste}
+            onChange={event => { setPaste(event.target.value); setPasteError(null); }}
+            onPaste={event => {
+              if (paste.trim() || busy) return;
+              const text = event.clipboardData.getData("text/plain");
+              if (!text.trim()) return;
+              event.preventDefault();
+              setPaste(text);
+              importPaste(text);
+            }}/>
+        </label>
+        {pasteError && <AppAlert {...pasteError}/>}
+        <div className="transfer-actions">
+          <button type="button" className="quiet" disabled={busy} onClick={() => setPaste(null)}>Cancel</button>
+          <button type="button" className="primary" disabled={busy || !paste.trim()} onClick={() => importPaste(paste)}>Import</button>
+        </div>
+      </div>}
       {!book && !opening && (data.books.length > 0 ? <div className="book-directory">
         {data.books.map(item => <button key={item.id} type="button" disabled={busy} onClick={() => openBook(item.id)}>
           <BookOpen size={18}/><span>{item.name}</span><small>{item.count} {item.count === 1 ? "entry" : "entries"}</small><ChevronRight size={16}/>

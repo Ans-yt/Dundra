@@ -123,3 +123,9 @@
   .lore-save-actions .danger { width: 32px; }
   .lore-editor .lore-library-controls .transfer-actions { gap: 6px; }
 }
+
+.lore-paste, .lore-paste label { display: grid; gap: 8px; min-width: 0; }
+.lore-paste { padding-top: 12px; border-top: 1px solid var(--line); }
+.lore-paste small { color: var(--muted); font-weight: 400; }
+.lore-paste textarea { width: 100%; padding: 10px; resize: vertical; font: 400 .9rem/1.5 var(--interface-font); background: var(--masthead); color: var(--ink); border: 1px solid var(--line); border-radius: var(--field-radius); }
+.lore-paste .transfer-actions { justify-content: flex-end; }
