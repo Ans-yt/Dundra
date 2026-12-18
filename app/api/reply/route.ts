@@ -3,6 +3,7 @@ import { applyRules, withScopedRules } from "../../../lib/regex-server";
 import { presetSettings } from "../../../lib/tavern";
 import { hasUnclosedPlan, planContext, planSourceLimit, unclosedPlanMessage } from "../../../lib/plans";
 import { activeLore } from "../../../lib/lore-activation";
+import { promptCard } from "../../../lib/cards";
 import { withEmbeddedLore } from "../../../lib/lorebook";
 import { asFiles, attachmentKinds, mediaRequestLimit, validMedia } from "../../../lib/attachment";
 import { arrangePreset } from "../../../lib/preset-prompt";
@@ -38,7 +39,7 @@ export async function POST(request: Request) {
     const target = current.messages[targetIndex];
     if ((mode === "alternate" || mode === "continue") && !target) throw new RequestError("Choose a character reply first.");
     if ((mode === "alternate" || mode === "continue") && target?.opening) throw new RequestError("Choose a written opening, or send a message to begin the chat.");
-    const card=originalFields(item.id);
+    const card = promptCard(originalFields(item.id), item.instructions);
     const cfg = withScopedRules(connectionAdvanced(connection.presetName),card.regex_scripts);
     const preset = cfg.enabled && cfg.presets ? cfg.library.find(p=>p.name===cfg.selected)?.preset : undefined;
     const files = body.media;
@@ -73,14 +74,12 @@ export async function POST(request: Request) {
     const input = action?.mode === "send" ? rule(expand(outgoing),1,"prompt") : mode === "impersonate" ? (history.length ? null : "") : mode === "continue" && options.bonus.continuePrefill ? null : mode === "continue" ? expand(continuePrompt)
       : history.at(-1)?.role === "user" ? null : "Begin the scene with an opening message.";
     const ordered = Boolean(preset?.prompt_order?.length);
-    const linkedBooks = linkedChatLorebooks(current.chat);
+    const books = withEmbeddedLore(card.character_book, linkedChatLorebooks(current.chat));
     const scan = mode === "send" ? [...history, { content: input || "" }] : history;
-    const embeddedBooks = ordered ? withEmbeddedLore(card.character_book, []) : [];
-    const timed = [...linkedBooks, ...embeddedBooks].some(book => book.entries.some(entry => entry.sticky || entry.cooldown));
+    const timed = books.some(book => book.entries.some(entry => entry.sticky || entry.cooldown));
     const context = { character: item.name, nickname: chatName, characterId: item.id, tags: item.tags.split(","), seed: id, messageCount: scan.length,
       previous: timed ? loreTiming(id, mode === "send" || mode === "impersonate" ? undefined : target.id + Number(mode === "continue")) : undefined, trigger: mode === "send" ? "normal" : mode === "alternate" ? "swipe" : mode };
-    const lore = activeLore(linkedBooks, scan, context);
-    const embedded = embeddedBooks.length ? activeLore(embeddedBooks, scan, context) : undefined;
+    const lore = activeLore(books, scan, context);
     const images = new Set<string>();
     let availableImageBytes = Math.ceil(8 * 1024 * 1024 / 3) * 4;
     const imageLabels: string[] = [];
@@ -95,11 +94,11 @@ export async function POST(request: Request) {
       if (images.size >= first) imageLabels.push(`${first === images.size ? first : first + "–" + images.size}. ${entry.name}`);
     }
     const imageNotes = imageLabels.length ? "Lorebook visual references in order:\n" + imageLabels.join("\n") : "";
-    const starts = Object.fromEntries([...lore.activations, ...(embedded?.activations ?? [])].map(key => [key, scan.length]));
+    const starts = Object.fromEntries(lore.activations.map(key => [key, scan.length]));
     const formatLore = (text: string) => rule(rule(text, 5, "save"), 5, "prompt");
     const systemWithLore = ordered ? "" : [...lore.before_char.map(text => formatLore(expand(text))), system,
       ...lore.after_char.map(text => formatLore(expand(text)))].filter(Boolean).join("\n\n");
-    const depthEntries = [...lore.at_depth, ...(embedded?.at_depth ?? [])].map(entry => ({ ...entry, content: formatLore(expand(entry.content)) }));
+    const depthEntries = lore.at_depth.map(entry => ({ ...entry, content: formatLore(expand(entry.content)) }));
     if (options.authorNote) depthEntries.push({ content: expand(options.authorNote), depth: options.noteDepth });
     const impersonation = mode === "impersonate" ? expand(options.actionPrompts.impersonate || (typeof preset?.impersonation_prompt === "string" && preset.impersonation_prompt) || "Write only the next message as {{user}}, in their voice. Leave {{char}}’s response to the next turn.") : "";
     const profilePrompt = ordered && connection.promptId && generation.prompts.some(item => item.id === connection.promptId) ? settings.globalPrompt : "";
@@ -114,7 +113,7 @@ export async function POST(request: Request) {
     if (!ordered) for (const entry of depthEntries.reverse().sort((a,b) => a.depth - b.depth)) {
       prompt.splice(Math.max(1, historyEnd - entry.depth), 0, { role: "system", content: entry.content });
     }
-    if (ordered && preset) prompt=arrangePreset(preset,prompt,presetSettingsBudget,card,instructions,player?.description || "",summary,expand,mode,formatLore,options.bonus.examples,lore,embedded,depthEntries);
+    if (ordered && preset) prompt=arrangePreset(preset,prompt,presetSettingsBudget,card,instructions,personaText(player),summary,expand,mode,formatLore,options.bonus.examples,lore,depthEntries);
     if (profilePrompt) prompt.unshift({ role: "system", content: profilePrompt });
     if (identity) {
       if (prompt[0]?.role === "system") prompt[0].content = identity + "\n\n" + prompt[0].content;
@@ -251,7 +250,7 @@ export async function POST(request: Request) {
           if (!finishReply(id, current.revision, action, content, reasoning.trim(), starts, thinkingMs)) {
             throw new Error("This chat changed during generation. Reload it and try again.");
           }
-          emit({ done: true, automationIds: [...new Set([...lore.automationIds, ...(embedded?.automationIds ?? [])])] });
+          emit({ done: true, automationIds: lore.automationIds });
           if (action.mode === "send") {
             try {
               const job = beginMemorySummary(id);

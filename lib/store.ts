@@ -5,7 +5,7 @@ import { defaults, presetSettings, type Advanced } from "./tavern";
 import { existsSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
-import type { CardDraft, CardFields } from "./cards";
+import { promptCard, type CardDraft, type CardFields } from "./cards";
 import { defaultGeneration, effectivePrompt, type GenerationConfig } from "./generation";
 import { countTextTokens } from "./tokens";
 import { defaultChatOptions, type ChatOptions } from "./chat-options";
@@ -52,6 +52,7 @@ function database() {
     CREATE TABLE IF NOT EXISTS lorebooks (
       id TEXT PRIMARY KEY, name TEXT NOT NULL, scan_depth INTEGER NOT NULL, entries TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS lorebook_scanning (id TEXT PRIMARY KEY REFERENCES lorebooks(id) ON DELETE CASCADE, enabled INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS lorebook_image_settings (id TEXT PRIMARY KEY REFERENCES lorebooks(id) ON DELETE CASCADE);
     CREATE TABLE IF NOT EXISTS lorebook_budgets (id TEXT PRIMARY KEY REFERENCES lorebooks(id) ON DELETE CASCADE, tokens INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS lore_activations (message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
@@ -216,11 +217,22 @@ export function lorebookList(owner = "") {
 }
 
 function hydrateLorebook(row: Record<string, SQLOutputValue>): Lorebook {
-  return { id: String(row.id), name: String(row.name), scan_depth: Number(row.scan_depth), entries: JSON.parse(String(row.entries)), token_budget: Number(row.tokens ?? 0), image_attachments: Boolean(row.image_attachments) };
+  const entries: LoreEntry[] = JSON.parse(String(row.entries));
+  for (const entry of entries) {
+    // Older versions stored both tag types together. Preserve explicit name/exclusion filters.
+    if (!entry.characterTags && (entry.characters?.length || entry.excludeCharacters)) {
+      entry.characterTags = entry.tags;
+      entry.tags = [];
+    }
+  }
+  const recursive = row.recursive_scanning == null ? entries.some(e => e.delayUntilRecursion) : Boolean(row.recursive_scanning);
+  return { id: String(row.id), name: String(row.name), scan_depth: Number(row.scan_depth), entries,
+    recursive_scanning: recursive, token_budget: Number(row.tokens ?? 0), image_attachments: Boolean(row.image_attachments) };
 }
 
 export function lorebook(id: string): Lorebook | undefined {
-  const row = database().prepare(`SELECT b.*, limits.tokens, images.id IS NOT NULL AS image_attachments FROM lorebooks b
+  const row = database().prepare(`SELECT b.*, limits.tokens, scan.enabled AS recursive_scanning, images.id IS NOT NULL AS image_attachments FROM lorebooks b
+    LEFT JOIN lorebook_scanning scan ON scan.id = b.id
     LEFT JOIN lorebook_budgets limits ON limits.id = b.id LEFT JOIN lorebook_image_settings images ON images.id = b.id WHERE b.id = ?`).get(id);
   return row && hydrateLorebook(row);
 }
@@ -231,6 +243,7 @@ export function saveLorebook(book: Lorebook) {
     ON CONFLICT(id) DO UPDATE SET name=excluded.name, scan_depth=excluded.scan_depth, entries=excluded.entries`)
     .run(book.id, book.name, book.scan_depth, JSON.stringify(book.entries));
     db.prepare("INSERT OR REPLACE INTO lorebook_budgets VALUES (?, ?)").run(book.id, book.token_budget ?? 0);
+    db.prepare("INSERT OR REPLACE INTO lorebook_scanning VALUES (?, ?)").run(book.id, Number(!!book.recursive_scanning));
     if (book.image_attachments) db.prepare("INSERT OR IGNORE INTO lorebook_image_settings VALUES (?)").run(book.id);
     else db.prepare("DELETE FROM lorebook_image_settings WHERE id = ?").run(book.id);
   });
@@ -283,8 +296,9 @@ export function linkedChatLorebooks(chat: ChatLoreTargets) {
   const { inherited, direct } = linksForChat(chat);
   const ids = [...new Set([...inherited, ...direct])];
   if (!ids.length) return [];
-  return database().prepare(`SELECT b.*, limits.tokens, images.id IS NOT NULL AS image_attachments FROM json_each(?) links
+  return database().prepare(`SELECT b.*, limits.tokens, scan.enabled AS recursive_scanning, images.id IS NOT NULL AS image_attachments FROM json_each(?) links
     JOIN lorebooks b ON b.id = links.value
+    LEFT JOIN lorebook_scanning scan ON scan.id = b.id
     LEFT JOIN lorebook_budgets limits ON limits.id = b.id LEFT JOIN lorebook_image_settings images ON images.id = b.id ORDER BY links.key`).all(JSON.stringify(ids)).map(hydrateLorebook);
 }
 
@@ -505,10 +519,10 @@ export function chatPreferences(id: string, session?: Conversation): ChatPrefere
   const current = session ?? conversation(id, false);
   if (current) {
     const { chat, messages } = current;
-    const books = linkedChatLorebooks(chat);
     const actor = character(chat.character_id);
     const player = chat.persona_id ? persona(chat.persona_id) : undefined;
-    const card = originalFields(chat.character_id);
+    const card = promptCard(originalFields(chat.character_id), actor?.instructions ?? "");
+    const books = withEmbeddedLore(card.character_book, linkedChatLorebooks(chat));
     const expand = (s: string) => expandNames(s, chat.character, chat.persona || "you");
     const settings = { ...generation.current, ...(preset && presetSettings(preset)), ...options.generation };
     const ordered = Boolean(preset?.prompt_order?.length);
@@ -540,18 +554,16 @@ export function chatPreferences(id: string, session?: Conversation): ChatPrefere
     const instructions = actor?.instructions ?? "";
     const withoutExamples = card.mes_example ? instructions.replace("Example dialogue:\n" + card.mes_example, "") : instructions;
     if (ordered && preset) {
-      const embedded = previewLore(withEmbeddedLore(card.character_book, []));
       // Use the same enabled markers as generation. A blank next turn keeps the
       // last saved user message from being forced in when history is disabled.
       const turn = { role: "user" as const, content: "" };
       const entries = arrangePreset(preset, [{role:"system",content:""}, ...history, turn], { ...settings, prefill:"", contextSize: Infinity },
-        card, withoutExamples, player?.description ?? "", "", expand, "send", undefined, options.bonus.examples, lore, embedded);
+        card, withoutExamples, personaText(player), "", expand, "send", undefined, options.bonus.examples, lore);
       const historySet = new Set<object>(history);
       tokens.includesHistory = !history.length || entries.some(entry => historySet.has(entry));
       const profilePrompt = generation.prompts.find(item => item.id === connection.promptId);
       if (profilePrompt) tokens.prompt += countTextTokens(expand(profilePrompt.content));
       for (const entry of entries) if (!historySet.has(entry)) tokens.prompt += countTextTokens(entry.content);
-      for (const entry of embedded.at_depth) tokens.prompt += countTextTokens(expand(entry.content));
     } else {
       tokens.prompt += countTextTokens(expand(effectivePrompt(generation, connection.promptId)));
       tokens.instructions += countTextTokens(expand(options.bonus.examples === "strip" ? withoutExamples : instructions));
@@ -1118,6 +1130,7 @@ function newMemoryBook(db: DatabaseSync, entries: LoreEntry[], source?: Lorebook
   const id = crypto.randomUUID();
   db.prepare("INSERT INTO lorebooks VALUES (?, ?, ?, ?)").run(id, source?.name ?? "Lorebook memory", source?.scan_depth ?? 6, JSON.stringify(entries));
   db.prepare("INSERT INTO lorebook_budgets VALUES (?, ?)").run(id, source?.token_budget ?? 2048);
+  db.prepare("INSERT INTO lorebook_scanning VALUES (?, ?)").run(id, Number(!!source?.recursive_scanning));
   if (source?.image_attachments) db.prepare("INSERT INTO lorebook_image_settings VALUES (?)").run(id);
   return id;
 }

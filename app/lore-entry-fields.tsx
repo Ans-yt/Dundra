@@ -20,13 +20,16 @@ export function LoreEntryFields({ entry, depth, imagesEnabled, change, onReading
     return <label>{label}<input type="number" min={min} max={max} placeholder={String(fallback)} value={entry[key] ?? ""}
       onChange={e => change({ [key]: e.target.value === "" ? key === "scanDepth" ? undefined : fallback : Math.min(max, Math.max(min, Math.trunc(e.target.valueAsNumber || 0))) })}/></label>;
   }
-  function keywords(key: "keys" | "secondary_keys" | "characters" | "tags", label: string) {
+  function keywords(key: "keys" | "secondary_keys" | "characters" | "tags" | "characterTags", label: string) {
     if (key === "keys" || key === "secondary_keys") return <label>{label}<textarea rows={2} defaultValue={entry[key].join("\n")} placeholder="One word or /pattern/flags per line" onChange={e => change({ [key]: e.target.value.split("\n").map(value => value.trim()).filter(Boolean) })} /></label>;
     return <label>{label}<input defaultValue={entry[key]?.join(", ") ?? ""} placeholder="Comma-separated" onChange={e =>
       change({ [key]: e.target.value.split(/[,\n]/).map(word => word.trim()).filter(Boolean) })}/></label>;
   }
   return <>
-    <label>Entry name<input value={entry.name} maxLength={100} onChange={e => change({ name: e.target.value })}/></label>
+    <div className="lore-fields">
+      <label>Entry name<input value={entry.name} maxLength={100} onChange={e => change({ name: e.target.value })}/></label>
+      {keywords("tags", "Entry tags (search only)")}
+    </div>
     <label><span className="lore-content-label">Entry content<TokenCount value={tokens} label="Entry content"/></span>
       <textarea rows={5} maxLength={20000} value={entry.content} onChange={e => change({ content: e.target.value })}/></label>
     {imagesEnabled && <LoreEntryImages images={entry.images ?? []} change={images => change({ images })} onReading={onReading} />}
@@ -57,7 +60,7 @@ export function LoreEntryFields({ entry, depth, imagesEnabled, change, onReading
     <details className="lore-section"><summary>Timing and filters</summary><div>
       <div className="lore-timing">{number("sticky", "Sticky", 0)}{number("cooldown", "Cooldown", 0)}{number("delay", "Delay", 0)}</div>
       <small>Sticky keeps a match active. Cooldown pauses it afterward. Delay skips the start of the chat. Each counts messages, with 0 for off.</small>
-      <div className="lore-fields">{keywords("characters", "Characters")}{keywords("tags", "Character tags")}</div>
+      <div className="lore-fields">{keywords("characters", "Characters")}{keywords("characterTags", "Character tags")}</div>
       {toggle("excludeCharacters", "Exclude matching characters or tags")}
       <fieldset><legend>Generation triggers</legend><small>Leave all unchecked to match every generation type.</small><div className="lore-flags">{triggers.map(trigger =>
         <label className="lore-check" key={trigger}><input type="checkbox" checked={entry.triggers?.includes(trigger) ?? false} onChange={e => change({

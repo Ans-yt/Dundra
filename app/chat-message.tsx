@@ -105,13 +105,37 @@ function htmlBlocks() {
 }
 const remarkPlugins = [remarkGfm, remarkBreaks, htmlBlocks];
 const rehypePlugins:PluggableList = [rehypeRaw,markInlineColors,[rehypeSanitize,{...defaultSchema,attributes:{...defaultSchema.attributes,span:[...(defaultSchema.attributes?.span ?? []),"dataTextColor"],div:[...(defaultSchema.attributes?.div ?? []),"dataNitanorHtml"]}}],markDialogue];
+function imageAddress(href: string) {
+  if (!/^https?:\/\//i.test(href)) return false;
+  try {
+    const url = new URL(href);
+    return /\.(?:avif|bmp|gif|jpe?g|png|svg|webp)$/i.test(url.pathname)
+      || /^(?:avif|gif|jpe?g|png|webp)$/i.test(url.searchParams.get("format") || "");
+  } catch { return false; }
+}
+
+function ImageLink({ href }: { href: string }) {
+  const [failed, setFailed] = useState(false);
+  return <a className={failed ? undefined : "chat-image-link"} href={href} target="_blank" rel="noreferrer">
+    {failed ? href : <img src={href} alt="Open linked image" loading="lazy" decoding="async"
+      referrerPolicy="no-referrer" onError={() => setFailed(true)} />}
+  </a>;
+}
+
 const markdownComponents: Components = {
   div: ({node,children}) => typeof node?.properties.dataNitanorHtml==="string" ? <HtmlFragment html={node.properties.dataNitanorHtml}/> : <div>{children}</div>,
   span: ({ node, children, className }) => {
     const color = inlineColor(node?.properties.dataTextColor);
     return <span className={color ? "chat-inline-color" : className} style={color ? { color } : undefined}>{children}</span>;
   },
-  a: ({ href, children }) => <a href={href} rel="noreferrer" target="_blank">{children}</a>,
+  a: ({ href, children, node }) => {
+    const label = node?.children[0];
+    if (href && label?.type === "text" && node?.children.length === 1 && imageAddress(href)
+      && (label.value === href || imageAddress(label.value))) {
+      return <ImageLink key={href} href={href} />;
+    }
+    return <a href={href} rel="noreferrer" target="_blank">{children}</a>;
+  },
   img: ({ src, alt }) => typeof src === "string" && src ? <img src={src} alt={alt || ""} loading="lazy" referrerPolicy="no-referrer" /> : null,
 };
 

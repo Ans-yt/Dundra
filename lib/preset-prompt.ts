@@ -3,11 +3,10 @@ import type { ChatBonus } from "./chat-bonus";
 import type { GenerationSettings } from "./generation";
 import type { Preset } from "./tavern";
 import { RequestError } from "./http";
-import { activeLore } from "./lore-activation";
-import { withEmbeddedLore } from "./lorebook";
+import type { activeLore } from "./lore-activation";
 
 type Entry = {role:"user"|"system"|"assistant";content:string;media?: string | string[];example?:boolean};
-export function arrangePreset(preset:Preset, base:Entry[], settings:GenerationSettings, card:CardFields, instructions:string, persona:string, memory:string, expand:(s:string)=>string, mode:string, worldRegex:(value:string)=>string = value=>value, examples:ChatBonus["examples"]="normal", linkedLore?: ReturnType<typeof activeLore>, embeddedLore?: ReturnType<typeof activeLore>, depthEntries: { content: string; depth: number }[] = []) {
+export function arrangePreset(preset:Preset, base:Entry[], settings:GenerationSettings, card:CardFields, instructions:string, persona:string, memory:string, expand:(s:string)=>string, mode:string, worldRegex:(value:string)=>string = value=>value, examples:ChatBonus["examples"]="normal", lore: ReturnType<typeof activeLore>, depthEntries: { content: string; depth: number }[] = []) {
   const orders = preset.prompt_order ?? [];
   const order = (orders.find(o=>o.character_id===100001) ?? orders.at(-1))?.order;
   if (!order) return base;
@@ -15,12 +14,10 @@ export function arrangePreset(preset:Preset, base:Entry[], settings:GenerationSe
   const prefill = settings.prefill && history.at(-1)?.role==="assistant" ? history.pop() : undefined;
   const format=(key:string, name:string, value:string)=>value && typeof preset[key]==="string" && preset[key] ? String(preset[key]).replaceAll("{{"+name+"}}",value) : value;
   const markers:Record<string,string> = {charDescription:card.description || instructions, charPersonality:format("personality_format","personality",card.personality || ""),scenario:format("scenario_format","scenario",card.scenario || ""), dialogueExamples:card.mes_example || "",personaDescription:persona};
-  const embedded = embeddedLore ?? activeLore(withEmbeddedLore(card.character_book, []), history);
   for (const [position, marker] of [["before_char", "worldInfoBefore"], ["after_char", "worldInfoAfter"]] as const) {
-    const entries = new Set([...embedded[position], ...(linkedLore?.[position] ?? [])]);
-    markers[marker] = [...entries].map(content => {
+    markers[marker] = lore[position].map(content => {
       const text = worldRegex(expand(content));
-      return typeof preset.wi_format === "string" ? preset.wi_format.replaceAll("{0}", text) : text;
+      return typeof preset.wi_format === "string" && preset.wi_format.includes("{0}") ? preset.wi_format.replaceAll("{0}", () => text) : text;
     }).join("\n");
   }
   const prompts = new Map<string, NonNullable<Preset["prompts"]>[number]>();
@@ -33,10 +30,11 @@ export function arrangePreset(preset:Preset, base:Entry[], settings:GenerationSe
   let examplesEntry: Entry | undefined;
   let historyStart = 0;
   let historyEnd = 0;
-  const fallbackLore = ([["before_char", "worldInfoBefore"], ["after_char", "worldInfoAfter"]] as const)
-    .filter(([position, marker]) => linkedLore?.[position].length && !order.some(row => row.identifier === marker))
-    .map(([position]) => ({ role: "system" as const, content: linkedLore![position].map(text => worldRegex(expand(text))).join("\n") }));
-  result.push(...fallbackLore);
+  for (const marker of ["worldInfoBefore", "worldInfoAfter"]) {
+    if (markers[marker] && !order.some(row => row.identifier === marker)) {
+      result.push({ role: "system", content: markers[marker] });
+    }
+  }
   for (const o of order) {
     if (!o.enabled) continue;
     if (o.identifier === "dialogueExamples" && examples === "strip") continue;

@@ -3,7 +3,7 @@ import { RequestError } from "./http";
 import { countTextTokens } from "./tokens";
 import type { Lorebook, LoreEntry } from "./lorebook";
 
-type Source = Pick<Lorebook, "entries" | "scan_depth" | "token_budget" | "image_attachments"> & { id?: string };
+type Source = Pick<Lorebook, "entries" | "scan_depth" | "recursive_scanning" | "token_budget" | "image_attachments"> & { id?: string };
 export type LoreContext = {
   character?: string; nickname?: string; characterId?: string; tags?: string[]; trigger?: string; seed?: string;
   messageCount?: number; previous?: Record<string, number>;
@@ -21,14 +21,15 @@ function contains(text: string, needle: string, whole: boolean) {
   return false;
 }
 
-function matchesContext(entry: LoreEntry, context: LoreContext) {
-  if (entry.triggers?.length && !entry.triggers.includes(context.trigger ?? "normal")) return false;
-  if (!entry.characters?.length && !entry.tags?.length) return true;
+function contextBlock(entry: LoreEntry, context: LoreContext) {
+  if (entry.triggers?.length && !entry.triggers.includes(context.trigger ?? "normal")) return "Requires trigger " + entry.triggers.join(" or ");
+  if (!entry.characters?.length && !entry.characterTags?.length) return "";
   const names = [context.character, context.nickname, context.characterId].filter(Boolean).map(name => name!.toLowerCase());
   const tags = context.tags?.map(tag => tag.trim().toLowerCase()) ?? [];
   const listed = entry.characters?.some(name => names.includes(name.toLowerCase().replace(/\.png$/, "")))
-    || entry.tags?.some(tag => tags.includes(tag.toLowerCase()));
-  return entry.excludeCharacters ? !listed : Boolean(listed);
+    || entry.characterTags?.some(tag => tags.includes(tag.toLowerCase()));
+  if (entry.excludeCharacters) return listed ? "Excluded character or tag" : "";
+  return listed ? "" : "Requires character or tag: " + [...(entry.characters ?? []), ...(entry.characterTags ?? [])].join(", ");
 }
 
 // A stable per-chat draw lets the token preview and the actual request agree.
@@ -52,8 +53,8 @@ export function activeLore(books: Source[], history: { content: string }[], cont
     .filter(entry => {
       const reason = !entry.enabled ? "Disabled" :
         !entry.content.trim() && !(book.image_attachments && entry.images?.length) ? "No content" :
-        !matchesContext(entry, context) ? "Character or trigger filter" :
-        turn < (entry.delay ?? 0) ? "Waiting for more messages" : "";
+        !book.recursive_scanning && entry.delayUntilRecursion ? "Enable recursive scanning in Book settings" :
+        contextBlock(entry, context) || (turn < (entry.delay ?? 0) ? "Waiting for more messages" : "");
       if (reason) trace?.set(entry, reason);
       return !reason;
     })
@@ -80,7 +81,7 @@ export function activeLore(books: Source[], history: { content: string }[], cont
     const textByDepth = new Map<number, { original: string; folded: string }>();
     for (const candidate of candidates) {
       const { entry, key, depth, sticky, cooling, groups } = candidate;
-      if (used.has(key)) continue;
+      if (used.has(key) || (round && !books[candidate.bookIndex].recursive_scanning)) continue;
       if (cooling || groups.some(group => occupied.has(group))) {
         trace?.set(entry, cooling ? "Cooling down" : "Another entry won the group");
         used.add(key);
@@ -164,7 +165,7 @@ export function activeLore(books: Source[], history: { content: string }[], cont
       if (row.activeImages?.length) visualEntries.push({ name: entry.name || "Lorebook entry", images: row.activeImages });
       if (!row.sticky && (entry.sticky || entry.cooldown)) activations.push(row.key);
       if (entry.automationId) automationIds.add(entry.automationId);
-      if (!entry.preventRecursion && entry.content.trim()) added.push(entry.content);
+      if (books[bookIndex].recursive_scanning && !entry.preventRecursion && entry.content.trim()) added.push(entry.content);
     }
     if (added.length) recursed += "\n" + added.join("\n");
     else if (!recursed || !candidates.some(row => !used.has(row.key) && Number(row.entry.delayUntilRecursion || 0) > round)) break;

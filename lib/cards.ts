@@ -130,6 +130,13 @@ function cardInstructions(fields: CardFields) {
     fields.post_history_instructions && "Additional instructions:\n" + fields.post_history_instructions].filter(Boolean).join("\n\n");
 }
 
+// The editor stores an edited card as a single instruction block, just like export.
+export function promptCard(original: CardFields, instructions: string): CardFields {
+  if (instructions === cardInstructions(original)) return original;
+  return { ...original, description: instructions, personality: "", scenario: "", mes_example: "",
+    system_prompt: "", post_history_instructions: "" };
+}
+
 export function normalizeCard(value: unknown, source = ""): CardDraft {
   const wrapper = object(value);
   const inner = object(wrapper.data);
@@ -144,7 +151,7 @@ export function normalizeCard(value: unknown, source = ""): CardDraft {
   const original: CardFields = Object.fromEntries(keys.map((key) => [key, string(card[key])]));
   original.extras = Object.fromEntries(["assets","nickname","creator_notes_multilingual","source","group_only_greetings","creation_date","modification_date"].filter(key => card[key] !== undefined).map(key => [key, card[key]]));
   const book = object(card.character_book);
-  if (Array.isArray(book.entries) && JSON.stringify(book).length <= 500_000) original.character_book = book;
+  if (book.entries && typeof book.entries === "object" && JSON.stringify(book).length <= 500_000) original.character_book = book;
   const extensions=object(card.extensions);
   if (Array.isArray(extensions.regex_scripts) && JSON.stringify(extensions.regex_scripts).length<=500000) original.regex_scripts=extensions.regex_scripts;
   original.extensions = extensions;
@@ -167,8 +174,7 @@ export function normalizeCard(value: unknown, source = ""): CardDraft {
 }
 
 export function exportCard(character: Character, original: CardFields, version: 2 | 3 = 2) {
-  const { extras, extensions, regex_scripts, ...fields } = original;
-  const edited = character.instructions !== cardInstructions(original);
+  const { extras, extensions, regex_scripts, ...fields } = promptCard(original, character.instructions);
   return {
     spec: version === 3 ? "chara_card_v3" : "chara_card_v2", spec_version: version === 3 ? "3.0" : "2.0",
     data: {
@@ -176,12 +182,6 @@ export function exportCard(character: Character, original: CardFields, version: 
       ...fields,
       name: character.name,
       ...(version === 3 && { nickname: character.nickname || "" }),
-      description: edited ? character.instructions : original.description || "",
-      personality: edited ? "" : original.personality || "",
-      scenario: edited ? "" : original.scenario || "",
-      mes_example: edited ? "" : original.mes_example || "",
-      system_prompt: edited ? "" : original.system_prompt || "",
-      post_history_instructions: edited ? "" : original.post_history_instructions || "",
       creator_notes: original.creator_notes || character.description,
       first_mes: character.greeting,
       alternate_greetings: character.alternateGreetings || [],

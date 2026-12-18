@@ -36,11 +36,12 @@ export type LoreEntry = {
   delay?: number;
   characters?: string[];
   tags?: string[];
+  characterTags?: string[];
   excludeCharacters?: boolean;
   triggers?: string[];
 };
 
-export type Lorebook = { id: string; version?: string; name: string; scan_depth: number; token_budget?: number; image_attachments?: boolean; entries: LoreEntry[] };
+export type Lorebook = { id: string; version?: string; name: string; scan_depth: number; recursive_scanning?: boolean; token_budget?: number; image_attachments?: boolean; entries: LoreEntry[] };
 
 function object(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -51,8 +52,10 @@ function string(value: unknown, max: number) {
 }
 
 function list(value: unknown) {
-  return (Array.isArray(value) ? value : typeof value === "string" ? value.split(/[\n,]/) : [])
-    .map(key => string(key, 200).trim()).filter(Boolean).slice(0, 100);
+  if (typeof value === "string") {
+    value = /^\/[^\n]+\/[a-z]*$/i.test(value.trim()) ? [value] : value.split(/[\n,]/);
+  }
+  return (Array.isArray(value) ? value : []).map(key => string(key, 200).trim()).filter(Boolean).slice(0, 100);
 }
 
 function integer(value: unknown, fallback: number, min: number, max: number) {
@@ -79,9 +82,10 @@ function readLoreImages(value: unknown): string[] | undefined {
 
 export function readLorebook(input: unknown, fallbackName = "Untitled lorebook"): Omit<Lorebook, "id"> {
   const root = object(input);
-  const raw = root.character_book ?? object(root.data).character_book ?? input;
+  const data = object(root.data);
+  const raw = root.character_book ?? data.character_book ?? (data.entries ? data : input);
   const book = object(raw);
-  const source = Array.isArray(raw) ? raw : book.entries;
+  const source = Array.isArray(raw) ? raw : book.entries ?? (typeof book.content === "string" ? [book] : undefined);
   if (!source || typeof source !== "object") {
     throw Error("This JSON does not contain a lorebook. Choose a list of lore entries or a file with an entries field.");
   }
@@ -90,24 +94,28 @@ export function readLorebook(input: unknown, fallbackName = "Untitled lorebook")
   if (entries.some(entry => typeof object(entry).content !== "string")) {
     throw Error("Each lorebook entry needs a text content field.");
   }
+  const recursive = book.recursive_scanning ?? book.recursiveScanning;
   const seen = new Set<string>();
   return {
     name: string(book.name, 100).trim() || fallbackName.slice(0, 100),
     scan_depth: integer(book.scan_depth ?? book.scanDepth, 4, 1, 100),
+    recursive_scanning: recursive == null
+      ? entries.some(value => Boolean(object(value).delayUntilRecursion || object(object(value).extensions).delay_until_recursion))
+      : recursive === true,
     token_budget: integer(book.token_budget ?? book.tokenBudget, 0, 0, 1000000),
     image_attachments: book.image_attachments === true,
     entries: entries.map((value, index) => {
       const entry = object(value);
       const ext = object(entry.extensions);
       const savedId = string(entry.id, 64) || String(entry.uid ?? index).slice(0, 64);
-      const filter = object(entry.characterFilter ?? ext.character_filter);
+      const filter = object(entry.characterFilter ?? entry.character_filter ?? ext.character_filter ?? ext.characterFilter);
       const depth = entry.scanDepth ?? ext.scan_depth;
       const recursion = entry.delayUntilRecursion ?? ext.delay_until_recursion;
       const id = savedId && !seen.has(savedId) ? savedId : crypto.randomUUID();
       seen.add(id);
       return {
         id, name: string(entry.name ?? entry.comment, 100),
-        keys: list(entry.keys ?? entry.key), secondary_keys: list(entry.secondary_keys ?? entry.keysecondary),
+        keys: list(entry.keys ?? entry.key ?? entry.keywords), secondary_keys: list(entry.secondary_keys ?? entry.keysecondary ?? entry.secondaryKeys),
         scanDepth: depth == null ? undefined : integer(depth, 4, 0, 100),
         automationId: string(entry.automationId ?? ext.automation_id, 150),
         excludeRecursion: (entry.excludeRecursion ?? ext.exclude_recursion) === true,
@@ -121,7 +129,9 @@ export function readLorebook(input: unknown, fallbackName = "Untitled lorebook")
         sticky: integer(entry.sticky ?? ext.sticky, 0, 0, 10000),
         cooldown: integer(entry.cooldown ?? ext.cooldown, 0, 0, 10000),
         delay: integer(entry.delay ?? ext.delay, 0, 0, 10000),
-        characters: list(entry.characters ?? filter.names), tags: list(entry.tags ?? filter.tags),
+        // Imported entry tags organize the book. Only explicit character filters limit activation.
+        tags: list(entry.tags), characters: list(entry.characters ?? filter.names),
+        characterTags: list(entry.characterTags ?? entry.character_tags ?? filter.tags),
         excludeCharacters: (entry.excludeCharacters ?? filter.isExclude) === true,
         triggers: list(entry.triggers ?? ext.triggers),
         content: string(entry.content, 20_000),

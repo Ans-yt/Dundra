@@ -32,7 +32,13 @@
 .lore-test > label { display: grid; gap: 6px; }
 .lore-test .lore-fields { grid-template-columns: repeat(2, minmax(0,1fr)); }
 .lore-report { border-top: 1px solid var(--line); padding-block-start: 10px; font-size: .9rem; }
-.lore-report button { color: var(--violet); margin-inline-start: 10px; text-decoration: underline; text-underline-offset: 3px; }
+.lore-report > button { color: var(--violet); margin-inline-start: 10px; text-decoration: underline; text-underline-offset: 3px; }
+.lore-hits { display: grid; margin-block-start: 8px; gap: 4px; }
+.lore-hits button { display: flex; align-items: center; gap: 8px; text-align: start; min-width: 0; min-height: 36px; padding: 6px 10px; background: var(--panel); border-radius: var(--field-radius); }
+.lore-hits button:hover { background: var(--raised); }
+.lore-hits :is(span, small) { overflow-wrap: anywhere; }
+.lore-hits small { margin-inline-start: auto; }
+.lore-hits svg { flex: none; color: var(--violet); }
 .lore-editor .lore-book-fields { grid-template-columns: minmax(0,2fr) minmax(112px,1fr) minmax(120px,1fr); }
 .lore-editor .lore-book-fields label:first-child { grid-column: auto; }
 .lore-editor .lore-fields label, .lore-editor .lore-entry-body label { min-width: 0; }
@@ -75,7 +81,7 @@
 .book-link-row:has(:checked) { background: var(--active-fill); }
 .book-matches { border-top: 1px solid var(--line); padding: 8px 6px 0; }
 .book-matches small { color: var(--muted); }
-.book-matches button { display: flex; width: 100%; min-height: 32px; align-items: center; justify-content: space-between; gap: 8px; text-align: start; font-size: .86rem; }
+.book-matches :is(button, div) { display: flex; width: 100%; min-height: 32px; align-items: center; justify-content: space-between; gap: 8px; text-align: start; font-size: .86rem; }
 .book-matches span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lore-menu > button:last-child { position: sticky; bottom: 0; background-color: var(--panel); }
 .summary-status { display: grid; gap: 8px; line-height: 1.45; }

@@ -99,7 +99,9 @@ export function LoreLinks({ scope, id, contextKey, disabled, matches, draft, war
         })}
         {!!matches?.length && <div className="book-matches">
           <small>Matches in saved chat · {matches.length}</small>
-          {matches.map(match => <button type="button" key={match.bookId + "/" + match.id}
+          {matches.map(match => !match.bookId
+            ? <div key={"card/" + match.id}>{match.name} <small>Character card</small></div>
+            : <button type="button" key={match.bookId + "/" + match.id}
             onClick={() => setManage({ book: match.bookId, entry: match.id })}>
             <span>{match.name}</span><ChevronRight size={14}/>
           </button>)}
@@ -297,10 +299,10 @@ export function LorebookEditor({ chatId, initialBook, initialEntry, sample = "",
 
   const filter = query.trim().toLowerCase();
   const matches = new Map(result?.matches.map(hit => [hit.id, hit]));
-  const matchedCount = result?.matches.filter(hit => hit.active).length ?? 0;
+  const matched = result ? book?.entries.filter(entry => matches.get(entry.id)?.active) ?? [] : [];
   const visibleEntries = book?.entries.filter(entry => {
     if (openEntry === entry.id && mode !== "matched") return true;
-    if (filter && ![entry.name, ...entry.keys, ...entry.secondary_keys, entry.content, entry.group, entry.automationId].some(text => text?.toLowerCase().includes(filter))) return false;
+    if (filter && ![entry.name, ...entry.keys, ...entry.secondary_keys, ...(entry.tags ?? []), ...(entry.characterTags ?? []), entry.content, entry.group, entry.automationId].some(text => text?.toLowerCase().includes(filter))) return false;
     switch (mode) {
       case "matched": return matches.get(entry.id)?.active;
       case "disabled": return !entry.enabled;
@@ -403,10 +405,20 @@ export function LorebookEditor({ chatId, initialBook, initialEntry, sample = "",
             const report = await read<LoreResult>("", { action: "test", id: book.id, chat: chatId, book, sample: test, character: actor, tags });
             setResult(report); setMode("all"); setQuery("");
           })}>Check matches</button>
-          <small>Tests this book only. Nothing goes to the model.</small>
+          <small>Plain keys ignore capitalization unless Case-sensitive is on. This test stays local.</small>
         </div>
-        {result && <div role="status" className="lore-report"><strong>{matchedCount} matched</strong> · ~{result.tokens} tokens · {result.images} images
+        {result && <div role="status" className="lore-report"><strong>{matched.length} matched</strong> · ~{result.tokens} tokens · {result.images} images
           <button type="button" onClick={() => { setResult(undefined); setMode("all"); }}>Clear results</button>
+          {matched.length > 0 && <div className="lore-hits">
+            {matched.slice(0, 5).map(entry => <button key={entry.id} type="button" onClick={() => focusEntry(entry.id)}>
+              <span>{entry.name || entry.keys[0] || "Untitled entry"}</span>
+              <small>{matches.get(entry.id)?.reason}</small><ChevronRight size={14} />
+            </button>)}
+            {matched.length > 5 && <button type="button" onClick={() => {
+              setMode("matched"); setQuery(""); setLimit(60);
+              entries.current?.scrollIntoView({ block: "nearest" });
+            }}>Show all {matched.length} matches</button>}
+          </div>}
         </div>}
       </div>}
       <details className="book-options" open={!memoryOnly}>
@@ -416,6 +428,11 @@ export function LorebookEditor({ chatId, initialBook, initialEntry, sample = "",
         <label>Scan depth<input title="Number of recent messages to check for keywords" type="number" min={1} max={100} value={book.scan_depth || ""} disabled={busy}
           onChange={event => edit({ ...book, scan_depth: Number(event.target.value) })}/></label>
         <label>Token budget<input type="number" min={0} max={1000000} placeholder="Unlimited" disabled={busy} value={book.token_budget || ""} onChange={event => edit({ ...book, token_budget: Math.min(1000000, Math.max(0, Number(event.target.value))) })}/></label>
+      </div>
+      <div className="lore-image-setting">
+        <SettingsSwitch label="Recursive scanning" checked={book.recursive_scanning ?? false} disabled={busy}
+          onChange={enabled => edit({ ...book, recursive_scanning: enabled })} />
+        <small>Let matched entries trigger other entries. Set a token budget to limit long chains.</small>
       </div>
       <div className="lore-image-setting">
         <SettingsSwitch label="Lorebook images (experimental)" checked={book.image_attachments ?? false} disabled={busy}
@@ -428,10 +445,10 @@ export function LorebookEditor({ chatId, initialBook, initialEntry, sample = "",
         <button type="button" className="secondary lore-add-entry" disabled={busy || book.entries.length >= loreEntryLimit} onClick={() => addEntry()}><Plus size={16}/> Add entry</button>
       </div>
       {book.entries.length > 0 && <div className="entry-tools">
-        <label><Search size={16}/><input type="search" aria-label="Find entries" placeholder="Search names, keys or text" value={query} onChange={event => { setQuery(event.target.value); setLimit(60); setOpenEntry(undefined); }}/></label>
+        <label><Search size={16}/><input type="search" aria-label="Find entries" placeholder="Search names, tags, keys or text" value={query} onChange={event => { setQuery(event.target.value); setLimit(60); setOpenEntry(undefined); }}/></label>
         <select aria-label="Filter entries" value={mode} onChange={e => { setMode(e.target.value); setLimit(60); setOpenEntry(undefined); }}>
           <option value="all">All entries</option>
-          {result && <option value="matched">Matched ({matchedCount})</option>}
+          {result && <option value="matched">Matched ({matched.length})</option>}
           <option value="constant">Always active</option>
           <option value="disabled">Disabled</option>
           <option value="missing">Incomplete</option>
@@ -485,7 +502,7 @@ export function LorebookEditor({ chatId, initialBook, initialEntry, sample = "",
         <button type="button" className="primary" disabled={busy || !book.name.trim() || book.scan_depth < 1 || book.scan_depth > 100} onClick={() => void saveBook()}>{saving ? "Saving…" : "Save lorebook"}</button>
         <button type="button" className="secondary" disabled={busy} onClick={() => downloadJson(book.name || "lorebook", {
           name: book.name, scan_depth: book.scan_depth, token_budget: book.token_budget ?? 0,
-          image_attachments: book.image_attachments ?? false, entries: book.entries,
+          recursive_scanning: book.recursive_scanning ?? false, image_attachments: book.image_attachments ?? false, entries: book.entries,
         })}><Download size={15} /> Export<span className="lore-file-type">JSON</span></button>
         <small className="book-state">{dirty ? "Unsaved edits" : ""}</small>
         {book.id && <button type="button" className="quiet danger" title="Delete lorebook" aria-label="Delete lorebook" disabled={busy} onClick={() => { setDeletePending(true); requestAnimationFrame(() => entries.current?.parentElement?.querySelector(".lore-delete")?.scrollIntoView({ block: "nearest" })); }}><Trash2 size={16} /></button>}
