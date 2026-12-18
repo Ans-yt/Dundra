@@ -332,7 +332,10 @@ export function ChatWorkspace({ session, advanced, personas, draft, mediaDrafts,
       <p className="dialog-message">You have unsaved changes in this chat’s settings.</p>
       <footer className="preset-dialog-actions">
         <button type="button" className="secondary" onClick={() => setDiscard(null)}>Keep editing</button>
-        <button type="button" className="quiet danger" onClick={() => closeSettings(discard === "chat", true)}>Discard</button>
+        <button type="button" className="quiet danger" onClick={() => {
+          try { localStorage.removeItem("dundra.generation." + chat.id); } catch { /* Storage disabled. */ }
+          closeSettings(discard === "chat", true);
+        }}>Discard</button>
       </footer>
     </PresetDialog>}
     {memoryText && memoryBook && <RememberMessage chatId={chat.id} content={memoryText} close={() => setMemoryText("")} />}

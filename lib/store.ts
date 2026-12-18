@@ -112,6 +112,7 @@ function database() {
       chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
       profile_id TEXT, thinking_profile_id TEXT, thinking_level TEXT NOT NULL DEFAULT ''
     );
+    CREATE TABLE IF NOT EXISTS new_chat_generation (id INTEGER PRIMARY KEY CHECK(id=1), settings TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS chat_options (
       chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
       config TEXT NOT NULL DEFAULT '{}', revision INTEGER NOT NULL DEFAULT 0
@@ -508,10 +509,11 @@ export function chatPreferences(id: string, session?: Conversation): ChatPrefere
   const { connection, profileId, thinkingLevel } = chatModelConnection(id);
   const { id: providerId, name, model, thinking } = connection;
   const generation = generationConfig();
-  const { globalPrompt: _prompt, prefill: _prefill, ...generationDefaults } = generation.current;
   const options = chatOptions(id);
   const cfg = connectionAdvanced(connection.presetName);
   const preset = cfg.enabled && cfg.presets ? cfg.library.find(entry => entry.name === cfg.selected)?.preset : undefined;
+  const inherited = { ...generation.current, ...(preset && presetSettings(preset)) };
+  const { globalPrompt: _prompt, prefill: _prefill, ...generationDefaults } = inherited;
   const status = memoryStatus(id);
   let loreWarning: string | undefined;
   let loreMatches: ChatPreferences["loreMatches"] = [];
@@ -524,7 +526,7 @@ export function chatPreferences(id: string, session?: Conversation): ChatPrefere
     const card = promptCard(originalFields(chat.character_id), actor?.instructions ?? "");
     const books = withEmbeddedLore(card.character_book, linkedChatLorebooks(chat));
     const expand = (s: string) => expandNames(s, chat.character, chat.persona || "you");
-    const settings = { ...generation.current, ...(preset && presetSettings(preset)), ...options.generation };
+    const settings = { ...inherited, ...options.generation };
     const ordered = Boolean(preset?.prompt_order?.length);
     tokens.ordered = ordered;
     const summary = [options.memory, status.summary].filter(Boolean).join("\n\n");
@@ -589,11 +591,14 @@ export function chatOptions(id: string): ChatOptions {
   return { ...defaultChatOptions, ...saved, bonus: { ...defaultChatOptions.bonus, ...saved.bonus } };
 }
 
-export function changeChatOptions(id: string, options: Partial<ChatOptions>, background?: StoredImage | null, profileId?: string | null) {
+export function changeChatOptions(id: string, options: Partial<ChatOptions>, background?: StoredImage | null, profileId?: string | null, rememberGeneration = false) {
   return transaction((db) => {
     if (!db.prepare("SELECT 1 FROM chats WHERE id = ?").get(id)) throw new RequestError("Chat not found.", 404);
     if (profileId !== undefined) writeChatProfile(db, id, profileId);
     const current = chatOptions(id);
+    if (rememberGeneration && options.generation) {
+      db.prepare("INSERT OR REPLACE INTO new_chat_generation VALUES (1, ?)").run(JSON.stringify(options.generation));
+    }
     if (options.autoMemory && JSON.stringify(options.autoMemory) !== JSON.stringify(current.autoMemory)) {
       if (options.autoMemory.profileId && !profileConnection(options.autoMemory.profileId)) throw new RequestError("Choose a saved summary profile.");
       if (options.autoMemory.enabled && !current.autoMemory.enabled) {
@@ -877,6 +882,8 @@ export function startChat(item: Character, player: Persona | undefined, openingI
     }
     const id = crypto.randomUUID();
     db.prepare("INSERT INTO chats VALUES (?, ?, ?, ?, ?)").run(id, "", item.id, player?.id ?? null, new Date().toISOString());
+    db.prepare(`INSERT INTO chat_options (chat_id, config)
+      SELECT ?, json_object('generation', json(settings)) FROM new_chat_generation WHERE id=1`).run(id);
     const greetings = [item.greeting, ...(item.alternateGreetings ?? [])].filter(Boolean)
       .map(text => expandNames(text, item.nickname || item.name, player?.name || "you"));
     const opening = greetings[openingIndex];

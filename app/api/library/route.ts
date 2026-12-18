@@ -54,7 +54,7 @@ export async function POST(request: Request) {
     switch (body.action) {
       case "chat-options":
         return Response.json(changeChatOptions(id, readChatOptions(body), readImage(body.background),
-          body.profileId === undefined ? undefined : body.profileId === null ? null : field(body, "profileId", 64) || null));
+          body.profileId === undefined ? undefined : body.profileId === null ? null : field(body, "profileId", 64) || null, body.rememberGeneration === true));
       case "revise-summary":
         reviseSummary(id, positiveInteger(body.covered), field(body, "previous", chatMemoryLimit, true), field(body, "summary", chatMemoryLimit, true));
         return Response.json(chatPreferences(id));

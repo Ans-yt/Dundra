@@ -16,13 +16,13 @@ import { ImagePicker, mediaUrl } from "./media";
 import { ModelSettingsForm } from "./model-settings";
 import { ChatBonusSettings } from "./chat-bonus-settings";
 import { TokenCount, useTokenCounter } from "./token-count";
-import { actionPromptLimit } from "../lib/chat-options";
+import { actionPromptLimit, validGenerationNumber } from "../lib/chat-options";
 import { SummaryStatus } from "./summary-status";
 import { AdvancedMemory } from "./advanced-memory";
 import { LorebookEditor } from "./lorebooks";
 import { PresetDialog } from "./preset-dialog";
 
-export type ChatSettingsChange = Partial<ChatOptions> & { background?: string | null; profileId?: string | null };
+export type ChatSettingsChange = Partial<ChatOptions> & { rememberGeneration?: boolean; background?: string | null; profileId?: string | null };
 export type ChatViewPreview = { view: ChatViewOptions; background?: string | null };
 
 const generationOrder: GenerationNumber[] = ["maxOutput", "contextSize", "temperature", "topP", "topK", "repetitionPenalty", "frequencyPenalty"];
@@ -67,7 +67,30 @@ export function ChatSettings({ preferences, advanced, chatId, locked, error, onC
   const [actionPrompts, setActionPrompts] = useState(preferences.options.actionPrompts);
   const [memory, setMemory] = useState(preferences.options.memory);
   const [bonus, setBonus] = useState(preferences.options.bonus);
-  const [generation, setGeneration] = useState(preferences.options.generation);
+  const draftKey = "dundra.generation." + chatId;
+  const initial = preferences.options.generation;
+  const [rememberGeneration, setRememberGeneration] = useState(false);
+  const [generation, setGeneration] = useState(() => {
+    try {
+      const draft = JSON.parse(localStorage.getItem(draftKey) || "null");
+      if (draft?.base === JSON.stringify(initial) && draft.values && typeof draft.values === "object"
+        && Object.keys(draft.values).every(key => generationOrder.includes(key as GenerationNumber)
+          && validGenerationNumber(key as GenerationNumber, draft.values[key]))) {
+        return draft.values as typeof initial;
+      }
+    } catch { /* Browser storage is optional. */ }
+    return initial;
+  });
+  function clearDraft() {
+    try { localStorage.removeItem(draftKey); } catch { /* Storage disabled. */ }
+  }
+  function changeGeneration(values: typeof initial) {
+    setGeneration(values);
+    setSaved(false);
+    if (generationOrder.every(key => values[key] === initial[key])) return clearDraft();
+    try { localStorage.setItem(draftKey, JSON.stringify({ base: JSON.stringify(initial), values })); }
+    catch { /* Saving to the server still works. */ }
+  }
   const [formats, setFormats] = useState(preferences.options.formats);
   const [tagInput, setTagInput] = useState("");
   const [tagError, setTagError] = useState("");
@@ -79,7 +102,7 @@ export function ChatSettings({ preferences, advanced, chatId, locked, error, onC
   const countTokens = useTokenCounter();
   const opts = preferences.options;
   const edited = {
-    Settings: generationOrder.some(key => generation[key] !== opts.generation[key]) ||
+    Settings: rememberGeneration || generationOrder.some(key => generation[key] !== opts.generation[key]) ||
       actionPrompts.continue.trim() !== opts.actionPrompts.continue || actionPrompts.impersonate.trim() !== opts.actionPrompts.impersonate,
     Memory: memory.trim() !== opts.memory || authorNote.trim() !== opts.authorNote || noteDepth !== opts.noteDepth,
     Customize: background !== undefined || JSON.stringify([view, formats]) !== JSON.stringify([opts.view, opts.formats]),
@@ -87,7 +110,7 @@ export function ChatSettings({ preferences, advanced, chatId, locked, error, onC
   };
   function revertTab() {
     setSaved(false);
-    if (tab === "Settings") { setGeneration(opts.generation); setActionPrompts(opts.actionPrompts); }
+    if (tab === "Settings") { clearDraft(); setRememberGeneration(false); setGeneration(opts.generation); setActionPrompts(opts.actionPrompts); }
     if (tab === "Memory") { setMemory(opts.memory); setAuthorNote(opts.authorNote); setNoteDepth(opts.noteDepth); }
     if (tab === "Bonus") setBonus(opts.bonus);
     if (tab === "Customize") {
@@ -107,9 +130,10 @@ export function ChatSettings({ preferences, advanced, chatId, locked, error, onC
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const changes: ChatSettingsChange = tab === "Settings" ? { generation, actionPrompts }
+    const changes: ChatSettingsChange = tab === "Settings" ? { generation, actionPrompts, rememberGeneration }
       : tab === "Memory" ? { memory, authorNote, noteDepth } : tab === "Bonus" ? { bonus } : { view, background, formats };
     if (!(await onSave(changes))) return;
+    if (changes.generation) { clearDraft(); setRememberGeneration(false); }
     setSaved(true);
     if (changes.view) {
       setBackground(undefined);
@@ -271,7 +295,7 @@ export function ChatSettings({ preferences, advanced, chatId, locked, error, onC
       </section>
     <details className="chat-settings-card chat-customize-section" open>
       <summary>Generation</summary>
-      <p>Blank fields follow your global generation settings.</p>
+      <p>Blank fields show the active preset or global defaults.</p>
       <div className="chat-number-grid">
         {generationOrder.map(key => <div key={key} className="memory-number">
           <div><label htmlFor={"chat-" + key}>{generationFields[key].label}</label>
@@ -279,12 +303,14 @@ export function ChatSettings({ preferences, advanced, chatId, locked, error, onC
           </div>
           <input id={"chat-" + key} type="number" {...generationRanges[key]} placeholder={String(preferences.generationDefaults[key])}
             value={generation[key] ?? ""} onChange={(event) => {
-              setGeneration({ ...generation, [key]: event.target.value === "" ? undefined : event.target.valueAsNumber });
-              setSaved(false);
+              changeGeneration({ ...generation, [key]: event.target.value === "" ? undefined : event.target.valueAsNumber });
             }} disabled={locked} />
         </div>)}
       </div>
-      <button type="button" className="quiet chat-reset-text" disabled={locked} onClick={() => { setGeneration({}); setSaved(false); }}>Use global settings</button>
+      <button type="button" className="quiet chat-reset-text" disabled={locked} onClick={() => changeGeneration({})}>Reset to defaults</button>
+      <label className="remember-generation"><input type="checkbox" checked={rememberGeneration} disabled={locked}
+        onChange={event => setRememberGeneration(event.target.checked)} />Also save these values for new chats</label>
+      {edited.Settings && <small>Unsaved changes. Save settings to apply them.</small>}
     </details>
     <details className="chat-settings-card chat-customize-section">
       <summary>Quick prompts</summary>

@@ -338,6 +338,8 @@ textarea { resize: vertical; }
 .chat-setting-value { grid-column: 3; grid-row: 1; font-variant-numeric: tabular-nums; }
 .chat-settings-group input[type="range"] { grid-column: 2; grid-row: 1; }
 .chat-reset-text { justify-self: start; }
+.chat-settings-card label.remember-generation { display: flex; align-items: center; gap: 8px; }
+.remember-generation input[type="checkbox"] { width: 16px; height: 16px; flex: none; padding: 0; }
 .chat-reading-pane { scrollbar-width: thin; overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none; scrollbar-color: var(--plum-line) transparent; }
 .chat-reading-pane:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -3px; }
 .chat-transcript { width: min(var(--chat-measure), calc(100% - 2 * var(--chat-gutter))); margin-inline: auto; padding: 13px 0 26px; }
