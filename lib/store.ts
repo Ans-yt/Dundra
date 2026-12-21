@@ -1,13 +1,14 @@
 import { loreEntryLimit, lorebookFileLimit, withEmbeddedLore, type LoreEntry, type Lorebook, type LoreScope } from "./lorebook";
 import { activeLore } from "./lore-activation";
 import { arrangePreset } from "./preset-prompt";
-import { defaults, presetSettings, type Advanced } from "./tavern";
+import { defaults, presetSettings, promptOrder, type Preset, type Advanced } from "./tavern";
 import { existsSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import { promptCard, type CardDraft, type CardFields } from "./cards";
 import { defaultGeneration, effectivePrompt, type GenerationConfig } from "./generation";
 import { countTextTokens } from "./tokens";
+import { postProcessingModes } from "./chat-bonus";
 import { defaultChatOptions, type ChatOptions } from "./chat-options";
 import { chatHistoryText, chatNameInstruction, expandNames, personaText } from "./chat-text";
 import type { StoredImage } from "./media";
@@ -509,9 +510,9 @@ export function chatPreferences(id: string, session?: Conversation): ChatPrefere
   const { connection, profileId, thinkingLevel } = chatModelConnection(id);
   const { id: providerId, name, model, thinking } = connection;
   const generation = generationConfig();
-  const options = chatOptions(id);
   const cfg = connectionAdvanced(connection.presetName);
   const preset = cfg.enabled && cfg.presets ? cfg.library.find(entry => entry.name === cfg.selected)?.preset : undefined;
+  const options = chatOptions(id, preset);
   const inherited = { ...generation.current, ...(preset && presetSettings(preset)) };
   const { globalPrompt: _prompt, prefill: _prefill, ...generationDefaults } = inherited;
   const status = memoryStatus(id);
@@ -527,7 +528,7 @@ export function chatPreferences(id: string, session?: Conversation): ChatPrefere
     const books = withEmbeddedLore(card.character_book, linkedChatLorebooks(chat));
     const expand = (s: string) => expandNames(s, chat.character, chat.persona || "you");
     const settings = { ...inherited, ...options.generation };
-    const ordered = Boolean(preset?.prompt_order?.length);
+    const ordered = !!preset && promptOrder(preset).length > 0;
     tokens.ordered = ordered;
     const summary = [options.memory, status.summary].filter(Boolean).join("\n\n");
     if (summary) tokens.memory = countTextTokens("Chat summary:\n" + expand(summary));
@@ -556,23 +557,27 @@ export function chatPreferences(id: string, session?: Conversation): ChatPrefere
     const instructions = actor?.instructions ?? "";
     const withoutExamples = card.mes_example ? instructions.replace("Example dialogue:\n" + card.mes_example, "") : instructions;
     if (ordered && preset) {
-      // Use the same enabled markers as generation. A blank next turn keeps the
-      // last saved user message from being forced in when history is disabled.
-      const turn = { role: "user" as const, content: "" };
-      const entries = arrangePreset(preset, [{role:"system",content:""}, ...history, turn], { ...settings, prefill:"", contextSize: Infinity },
-        card, withoutExamples, personaText(player), "", expand, "send", undefined, options.bonus.examples, lore);
-      const historySet = new Set<object>(history);
-      tokens.includesHistory = !history.length || entries.some(entry => historySet.has(entry));
+      try {
+        const entries = arrangePreset({
+          preset, settings: { ...settings, prefill: "" }, card, character: chat.character, player: chat.persona || "you",
+          persona: player?.description ?? "", history, trigger: "normal", lore, examples: options.bonus.examples, preview: true,
+        });
+        tokens.includesHistory = !history.length || entries.some(entry => entry.history);
+        for (const entry of entries) if (!entry.history) tokens.prompt += countTextTokens(entry.content);
+      } catch (error) {
+        // Keep the chat accessible so an oversized preset can be edited or disabled.
+        if (!(error instanceof RequestError)) throw error;
+        loreWarning ??= error.message;
+      }
       const profilePrompt = generation.prompts.find(item => item.id === connection.promptId);
       if (profilePrompt) tokens.prompt += countTextTokens(expand(profilePrompt.content));
-      for (const entry of entries) if (!historySet.has(entry)) tokens.prompt += countTextTokens(entry.content);
     } else {
       tokens.prompt += countTextTokens(expand(effectivePrompt(generation, connection.promptId)));
       tokens.instructions += countTextTokens(expand(options.bonus.examples === "strip" ? withoutExamples : instructions));
       if (player) tokens.persona = countTextTokens("Player persona: " + personaText({ name: player.name, description: expand(player.description) }));
       for (const entry of [...lore.before_char, ...lore.after_char]) tokens.prompt += countTextTokens(expand(entry));
     }
-    for (const entry of lore.at_depth) tokens.prompt += countTextTokens(expand(entry.content));
+    if (!ordered) for (const entry of lore.at_depth) tokens.prompt += countTextTokens(expand(entry.content));
   }
   const background = database().prepare("SELECT version FROM chat_backgrounds WHERE id = ?").get(id);
   return {
@@ -584,11 +589,19 @@ export function chatPreferences(id: string, session?: Conversation): ChatPrefere
   };
 }
 
-export function chatOptions(id: string): ChatOptions {
+function savedOptions(id: string): Partial<ChatOptions> {
   const row = database().prepare("SELECT config FROM chat_options WHERE chat_id = ?").get(id);
-  if (!row) return defaultChatOptions;
-  const saved = JSON.parse(String(row.config));
-  return { ...defaultChatOptions, ...saved, bonus: { ...defaultChatOptions.bonus, ...saved.bonus } };
+  return row ? JSON.parse(String(row.config)) : {};
+}
+
+export function chatOptions(id: string, preset?: Preset): ChatOptions {
+  const saved = savedOptions(id);
+  const bonus = { ...defaultChatOptions.bonus };
+  if (typeof preset?.continue_prefill === "boolean") bonus.continuePrefill = preset.continue_prefill;
+  if (typeof preset?.squash_system_messages === "boolean") bonus.squashSystem = preset.squash_system_messages;
+  const mode = String(preset?.custom_prompt_post_processing ?? "").replaceAll("_", "-");
+  bonus.postProcessing = postProcessingModes.find(([id]) => id === mode)?.[0] ?? "none";
+  return { ...defaultChatOptions, ...saved, bonus: { ...bonus, ...saved.bonus } };
 }
 
 export function changeChatOptions(id: string, options: Partial<ChatOptions>, background?: StoredImage | null, profileId?: string | null, rememberGeneration = false) {
@@ -619,7 +632,7 @@ export function changeChatOptions(id: string, options: Partial<ChatOptions>, bac
         ? current.bonus.headerOrigin : new URL(chatModelConnection(id).connection.endpoint).origin;
     }
     db.prepare(`INSERT INTO chat_options (chat_id, config) VALUES (?, ?)
-      ON CONFLICT(chat_id) DO UPDATE SET config=excluded.config`).run(id, JSON.stringify({ ...current, ...options }));
+      ON CONFLICT(chat_id) DO UPDATE SET config=excluded.config`).run(id, JSON.stringify({ ...savedOptions(id), ...options }));
     writeImage(db, "chat_backgrounds", id, background);
     return chatPreferences(id);
   });

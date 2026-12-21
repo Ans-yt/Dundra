@@ -19,6 +19,7 @@ export type LoreEntry = {
   case_sensitive: boolean;
   position: "before_char" | "after_char" | "at_depth";
   depth?: number;
+  role?: "system" | "user" | "assistant";
   probability?: number;
   insertion_order: number;
   scanDepth?: number;
@@ -110,6 +111,7 @@ export function readLorebook(input: unknown, fallbackName = "Untitled lorebook")
       const savedId = string(entry.id, 64) || String(entry.uid ?? index).slice(0, 64);
       const filter = object(entry.characterFilter ?? entry.character_filter ?? ext.character_filter ?? ext.characterFilter);
       const depth = entry.scanDepth ?? ext.scan_depth;
+      const role = entry.role ?? ext.role;
       const recursion = entry.delayUntilRecursion ?? ext.delay_until_recursion;
       const id = savedId && !seen.has(savedId) ? savedId : crypto.randomUUID();
       seen.add(id);
@@ -141,6 +143,7 @@ export function readLorebook(input: unknown, fallbackName = "Untitled lorebook")
         ...((entry.selectiveLogic ?? ext.selective_logic) != null && { selectiveLogic: integer(entry.selectiveLogic ?? ext.selective_logic, 0, 0, 3) }),
         match_whole_words: (entry.match_whole_words ?? entry.matchWholeWords ?? ext.match_whole_words) === true,
         case_sensitive: (entry.case_sensitive ?? entry.caseSensitive ?? ext.case_sensitive) === true,
+        ...(role != null && { role: role === 1 || role === "user" ? "user" as const : role === 2 || role === "assistant" ? "assistant" as const : "system" as const }),
         depth: integer(entry.depth ?? ext.depth, 4, 0, 100),
         probability: (entry.useProbability ?? ext.useProbability ?? ext.use_probability) === false ? 100 : integer(entry.probability ?? ext.probability, 100, 0, 100),
         position: entry.position === "at_depth" || entry.position === 4 || ext.position === 4 ? "at_depth" as const : entry.position === "after_char" || entry.position === 1 || ext.position === 1 ? "after_char" as const : "before_char" as const,

@@ -172,5 +172,5 @@ export function activeLore(books: Source[], history: { content: string }[], cont
   }
   chosen.sort((a, b) => a.insertion_order - b.insertion_order);
   const at = (position: LoreEntry["position"]) => [...new Set(chosen.filter(entry => entry.position === position).map(entry => entry.content))];
-  return { matched, at_depth: chosen.filter(entry => entry.position === "at_depth").map(entry => ({ content: entry.content, depth: entry.depth ?? 4 })), before_char: at("before_char"), after_char: at("after_char"), visualEntries, activations, automationIds: [...automationIds] };
+  return { matched, at_depth: chosen.filter(entry => entry.position === "at_depth").map(entry => ({ content: entry.content, depth: entry.depth ?? 4, role: entry.role ?? "system" as const })), before_char: at("before_char"), after_char: at("after_char"), visualEntries, activations, automationIds: [...automationIds] };
 }

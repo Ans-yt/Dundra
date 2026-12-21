@@ -6,13 +6,28 @@ export type Rule = {
   substituteRegex?: number; minDepth?: number | null; maxDepth?: number | null;
 };
 export type PresetPrompt = {
-  identifier: string; name?: string; role?: string; content?: string; marker?: boolean;
+  identifier: string; name?: string; role?: string; content?: string; marker?: boolean; forbid_overrides?: boolean;
   injection_position?: number; injection_depth?: number; injection_order?: number; injection_trigger?: string[];
 };
 export type Preset = Record<string, unknown> & {
   prompts?: PresetPrompt[];
   prompt_order?: {character_id?: number; order: {identifier: string; enabled: boolean}[]}[];
 };
+// SillyTavern stores its global prompt order under a dummy character ID.
+export function promptGroup(preset: Preset) {
+  const groups = preset.prompt_order ?? [];
+  return groups.find(group => String(group.character_id) === "100001") ?? groups.at(-1);
+}
+
+export function promptOrder(preset: Preset) {
+  const order = promptGroup(preset)?.order;
+  if (order?.length) return order;
+  if (!preset.prompts?.length) return [];
+  return ["main", "worldInfoBefore", "personaDescription", "charDescription", "charPersonality",
+    "scenario", "enhanceDefinitions", "nsfw", "worldInfoAfter", "dialogueExamples", "chatHistory", "jailbreak"]
+    .map(identifier => ({ identifier, enabled: identifier !== "enhanceDefinitions" }));
+}
+
 export type SavedPreset = { name: string; preset: Preset; bundledRegex?: boolean };
 export type Advanced = {enabled: boolean; regex: boolean; presets: boolean; audio: boolean; video: boolean;
   rules: Rule[]; library: SavedPreset[]; selected: string};
@@ -30,6 +45,7 @@ export function importRules(data: unknown): Rule[] {
 export function importPreset(data: Preset) {
   if (!data || typeof data !== "object" || !("prompts" in data || "openai_max_tokens" in data || "prompt_order" in data)) throw Error("Choose a SillyTavern Chat Completion preset JSON.");
   if (data.prompts && (!Array.isArray(data.prompts) || data.prompts.some(p => !p || typeof p.identifier !== "string" || (p.content != null && typeof p.content !== "string")))) throw Error("Invalid prompt definition.");
+  if (data.prompts?.some(p => p.injection_trigger != null && (!Array.isArray(p.injection_trigger) || p.injection_trigger.some(t => typeof t !== "string")))) throw Error("Invalid prompt triggers.");
   if (data.prompt_order && (!Array.isArray(data.prompt_order) || data.prompt_order.some(p => !Array.isArray(p?.order) || p.order.some(o => typeof o?.identifier !== "string")))) throw Error("Invalid prompt order.");
   presetRegexRules(data);
   return data;

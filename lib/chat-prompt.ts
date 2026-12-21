@@ -3,7 +3,15 @@ import { RequestError } from "./http";
 import type { Message } from "./types";
 import type { ChatBonus } from "./chat-bonus";
 
-type PromptMessage = {role:"user"|"assistant"|"system";content:string;media?: string | string[]; example?: boolean };
+export type PromptMessage = {
+  role: "user" | "assistant" | "system";
+  content: string;
+  media?: string | string[];
+  name?: string;
+  example?: boolean;
+  separator?: boolean;
+  history?: boolean;
+};
 
 export function buildPrompt(system: string, history: Message[], input: string | null, settings: GenerationSettings, media?: Message['media'],
   examples?: { text: string; behavior: ChatBonus["examples"] }) {

@@ -1,4 +1,4 @@
-import type { Message } from "./types";
+import type { PromptMessage as Prompt } from "./chat-prompt";
 import type { GenerationSettings } from "./generation";
 import { RequestError } from "./http";
 import { DiagnosticError, diagnosticText, networkProblem } from "./diagnostics";
@@ -8,8 +8,6 @@ import type { ChatBonus } from "./chat-bonus";
 import { randomInt } from "node:crypto";
 import { allowsFunctions, headersForEndpoint } from "./chat-bonus";
 import { postProcessPrompt } from "./prompt-post-processing";
-type Prompt = { role: "system" | Message["role"]; content: string; media?: string | string[]; example?: boolean };
-
 
 function providerMessage(error: unknown, secrets: string[]) {
   const value = typeof error === "object" && error !== null ? error as Record<string, unknown> : { message: error };
@@ -94,14 +92,16 @@ export async function* generate(messages: Prompt[], signal: AbortSignal,
   if (key) headers.set("Authorization", "Bearer " + key);
   for (const { name, value } of headersForEndpoint(bonus?.settings, connection.endpoint)) headers.set(name, value);
   const formatted: Parameters<typeof postProcessPrompt>[0] = [];
-  let previousExample = false;
+  let previousMergeable = false;
   for (const message of messages) {
     const previous = formatted.at(-1);
-    if (bonus?.settings.squashSystem && !message.example && !previousExample && message.role === "system" && previous?.role === "system"
-      && typeof previous.content === "string") previous.content += "\n\n" + message.content;
-    else formatted.push({ role: message.role, content: message.media && bonus?.settings.inlineMedia !== false
+    const mergeable = message.role === "system" && !message.example && !message.name && !message.separator && !message.media;
+    if (bonus?.settings.squashSystem && mergeable && previousMergeable && typeof previous?.content === "string") {
+      previous.content += "\n" + message.content;
+    }
+    else formatted.push({ role: message.role, ...(message.name && { name: message.name }), content: message.media && bonus?.settings.inlineMedia !== false
       ? mediaParts(message.content, message.media, bonus?.settings.imageQuality) : message.content });
-    previousExample = !!message.example;
+    previousMergeable = mergeable;
   }
   const wire: unknown[] = bonus ? postProcessPrompt(formatted, bonus.settings.postProcessing, bonus.character, bonus.player) : formatted;
   const functions = !!bonus?.settings.functionCalling && allowsFunctions(bonus.settings.postProcessing);

@@ -1,12 +1,12 @@
 import { workspaceRequest } from "../../../lib/access";
 import { applyRules, withScopedRules } from "../../../lib/regex-server";
-import { presetSettings } from "../../../lib/tavern";
+import { presetSettings, promptOrder } from "../../../lib/tavern";
 import { hasUnclosedPlan, planContext, planSourceLimit, unclosedPlanMessage } from "../../../lib/plans";
 import { activeLore } from "../../../lib/lore-activation";
 import { promptCard } from "../../../lib/cards";
 import { withEmbeddedLore } from "../../../lib/lorebook";
 import { asFiles, attachmentKinds, mediaRequestLimit, validMedia } from "../../../lib/attachment";
-import { arrangePreset } from "../../../lib/preset-prompt";
+import { arrangePreset, messageCost } from "../../../lib/preset-prompt";
 import { resolveChatMedia, beginMemorySummary, connectionAdvanced, originalFields, loreTiming, character, linkedChatLorebooks, chatModelConnection, chatOptions, conversation, finishReply, generationConfig, memoryStatus, persona, type ReplyAction } from "../../../lib/store";
 import { errorDiagnostic, failure, field, fields, RequestError } from "../../../lib/http";
 import { generate } from "../../../lib/provider";
@@ -55,7 +55,7 @@ export async function POST(request: Request) {
       throw new RequestError("Keep the message under 8,000 characters after replacing HTML plans with captions.");
     }
     const generation = generationConfig();
-    const options = chatOptions(id);
+    const options = chatOptions(id, preset);
     if (mode === "send" && media && !options.bonus.inlineMedia && action?.mode === "send" && !action.input.trim()) {
       throw new RequestError("Add a message or enable Send inline media in Bonus settings.");
     }
@@ -73,12 +73,13 @@ export async function POST(request: Request) {
     const continuePrompt = options.actionPrompts.continue || (typeof preset?.continue_nudge_prompt === "string" && preset.continue_nudge_prompt) || "**continue this scene.**";
     const input = action?.mode === "send" ? rule(expand(outgoing),1,"prompt") : mode === "impersonate" ? (history.length ? null : "") : mode === "continue" && options.bonus.continuePrefill ? null : mode === "continue" ? expand(continuePrompt)
       : history.at(-1)?.role === "user" ? null : "Begin the scene with an opening message.";
-    const ordered = Boolean(preset?.prompt_order?.length);
+    const ordered = preset && promptOrder(preset).length > 0;
+    const trigger = mode === "send" ? "normal" : mode === "alternate" ? body.regenerate === true ? "regenerate" : "swipe" : mode;
     const books = withEmbeddedLore(card.character_book, linkedChatLorebooks(current.chat));
     const scan = mode === "send" ? [...history, { content: input || "" }] : history;
     const timed = books.some(book => book.entries.some(entry => entry.sticky || entry.cooldown));
     const context = { character: item.name, nickname: chatName, characterId: item.id, tags: item.tags.split(","), seed: id, messageCount: scan.length,
-      previous: timed ? loreTiming(id, mode === "send" || mode === "impersonate" ? undefined : target.id + Number(mode === "continue")) : undefined, trigger: mode === "send" ? "normal" : mode === "alternate" ? "swipe" : mode };
+      previous: timed ? loreTiming(id, mode === "send" || mode === "impersonate" ? undefined : target.id + Number(mode === "continue")) : undefined, trigger };
     const lore = activeLore(books, scan, context);
     const images = new Set<string>();
     let availableImageBytes = Math.ceil(8 * 1024 * 1024 / 3) * 4;
@@ -98,35 +99,48 @@ export async function POST(request: Request) {
     const formatLore = (text: string) => rule(rule(text, 5, "save"), 5, "prompt");
     const systemWithLore = ordered ? "" : [...lore.before_char.map(text => formatLore(expand(text))), system,
       ...lore.after_char.map(text => formatLore(expand(text)))].filter(Boolean).join("\n\n");
-    const depthEntries = lore.at_depth.map(entry => ({ ...entry, content: formatLore(expand(entry.content)) }));
-    if (options.authorNote) depthEntries.push({ content: expand(options.authorNote), depth: options.noteDepth });
+    const depthEntries = ordered ? [] : lore.at_depth.map(entry => ({ ...entry, content: formatLore(expand(entry.content)) }));
+    if (!ordered && options.authorNote) depthEntries.push({ role: "system", content: expand(options.authorNote), depth: options.noteDepth });
     const impersonation = mode === "impersonate" ? expand(options.actionPrompts.impersonate || (typeof preset?.impersonation_prompt === "string" && preset.impersonation_prompt) || "Write only the next message as {{user}}, in their voice. Leave {{char}}’s response to the next turn.") : "";
     const profilePrompt = ordered && connection.promptId && generation.prompts.some(item => item.id === connection.promptId) ? settings.globalPrompt : "";
     const continuePrefillPrompt = mode === "continue" && options.bonus.continuePrefill ? expand(options.actionPrompts.continue) : "";
-    const reserved = [impersonation, profilePrompt, continuePrefillPrompt, imageNotes, identity].reduce((sum, text) => text ? sum + 4 + Math.ceil(Buffer.byteLength(text) / 4) : sum, 0);
-    const presetSettingsBudget = { ...settings, contextSize: settings.contextSize - reserved };
-    const historySettings = { ...presetSettingsBudget, contextSize: presetSettingsBudget.contextSize - depthEntries.reduce((sum, entry) => sum + 4 + Math.ceil(Buffer.byteLength(entry.content) / 4), 0) };
-    let prompt = buildPrompt(systemWithLore, history, input,
-      ordered ? { ...historySettings, globalPrompt: "" } : historySettings, media,
-      !ordered && hasEmbeddedExamples ? { text: expand(card.mes_example!), behavior: options.bonus.examples } : undefined);
-    const historyEnd = prompt.length - Number(Boolean(settings.prefill));
-    if (!ordered) for (const entry of depthEntries.reverse().sort((a,b) => a.depth - b.depth)) {
-      prompt.splice(Math.max(1, historyEnd - entry.depth), 0, { role: "system", content: entry.content });
+    const reserved = [ordered ? "" : impersonation, profilePrompt, imageNotes, identity]
+      .reduce((sum, content) => sum + messageCost({ role: "system", content }), 0);
+    let prompt;
+    if (ordered && preset) {
+      // The preset owns the history budget. Pre-trimming here changes injection depths.
+      const turns = history.map(message => ({ role: message.role, content: message.content, media: message.media,
+        name: message.role === "user" ? message.player?.name : undefined }));
+      prompt = arrangePreset({
+        preset, settings, card, character: chatName, player: player?.name || "you", persona: player?.description ?? "",
+        history: mode === "send" ? [...turns, { role: "user", content: input || "", media }] : turns,
+        trigger, lore, examples: options.bonus.examples, memory: summary, note: options.authorNote,
+        noteDepth: options.noteDepth, impersonation, continuePrompt: options.actionPrompts.continue,
+        continuePrefill: options.bonus.continuePrefill, formatLore, reserved,
+      });
+    } else {
+      const extras = depthEntries.reduce((sum, entry) => sum + messageCost(entry), 0);
+      const contextSize = settings.contextSize - reserved - extras - messageCost({ role: "system", content: continuePrefillPrompt });
+      prompt = buildPrompt(systemWithLore, history, input, { ...settings, contextSize }, media,
+        hasEmbeddedExamples ? { text: expand(card.mes_example!), behavior: options.bonus.examples } : undefined);
+      const historyEnd = prompt.length - Number(Boolean(settings.prefill));
+      for (const entry of depthEntries.reverse().sort((a,b) => a.depth - b.depth)) {
+        prompt.splice(Math.max(1, historyEnd - entry.depth), 0, { role: entry.role, content: entry.content });
+      }
     }
-    if (ordered && preset) prompt=arrangePreset(preset,prompt,presetSettingsBudget,card,instructions,personaText(player),summary,expand,mode,formatLore,options.bonus.examples,lore,depthEntries);
     if (profilePrompt) prompt.unshift({ role: "system", content: profilePrompt });
     if (identity) {
       if (prompt[0]?.role === "system") prompt[0].content = identity + "\n\n" + prompt[0].content;
       else prompt.unshift({ role: "system", content: identity });
     }
-    if (mode === "continue" && options.bonus.continuePrefill) {
+    if (!ordered && mode === "continue" && options.bonus.continuePrefill) {
       const tail = history.at(-1)!;
       const index = prompt.findLastIndex(message => message.role === "assistant" && message.content === tail.content);
       if (index >= 0) prompt.splice(index, 1);
       if (continuePrefillPrompt) prompt.push({ role: "system", content: continuePrefillPrompt });
       prompt.push({ role: "assistant", content: tail.content });
     }
-    prompt = prompt.map(message => message.role === "assistant"
+    if (!ordered) prompt = prompt.map(message => message.role === "assistant"
       ? { ...message, content: stripAssistantThoughts(message.content, options.formats) } : message)
       .filter(message => message.role !== "assistant" || message.media || message.content.trim());
     // Only read the bytes of media retained in this request, after context trimming.
@@ -144,7 +158,7 @@ export async function POST(request: Request) {
       }
     }
     if (imageNotes) {
-      const user = prompt.findLast(message => message.role === "user" && !message.example);
+      const user = prompt.findLast(message => message.role === "user" && (!ordered || message.history));
       if (user) {
         const media = asFiles(user.media);
         user.content = [user.content, imageNotes].filter(Boolean).join("\n\n");
@@ -154,7 +168,7 @@ export async function POST(request: Request) {
         prompt.splice(tail, 0, { role: "user", content: imageNotes, media: [...images] });
       }
     }
-    if (impersonation) prompt.push({ role: "system", content: impersonation });
+    if (!ordered && impersonation) prompt.push({ role: "system", content: impersonation });
     const abort = new AbortController();
     const signal = AbortSignal.any([request.signal, abort.signal]);
     const encoder = new TextEncoder();

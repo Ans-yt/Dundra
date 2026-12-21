@@ -2,7 +2,7 @@
 
 import { useMemo, useState, type FormEvent } from "react";
 import { ArrowDown, ArrowUp, ChevronDown, Download, Layers, Pencil } from "lucide-react";
-import type { Preset, PresetPrompt } from "../lib/tavern";
+import { promptGroup, promptOrder, type Preset, type PresetPrompt } from "../lib/tavern";
 import { PresetDialog } from "./preset-dialog";
 import { useTokenCounter } from "./token-count";
 import { downloadJson } from "./tavern-editors";
@@ -76,8 +76,8 @@ export function PresetEditor({ name, initial, busy, save }: {
   const tokens = useMemo(() => new Map(preset.prompts?.map(prompt =>
     [prompt.identifier, count && !prompt.marker && !automaticPrompts.has(prompt.identifier) ? count(prompt.content ?? "") : null])), [preset.prompts, count]);
   const orders = preset.prompt_order ?? [];
-  const group = orders.find(order => order.character_id === 100001) ?? orders.at(-1);
-  const order = group?.order ?? (preset.prompts ?? []).map(prompt => ({ identifier: prompt.identifier, enabled: true }));
+  const group = promptGroup(preset);
+  const order = promptOrder(preset);
 
   function updateOrder(next: typeof order) {
     setPreset({ ...preset, prompt_order: group ? orders.map(entry => entry === group ? { ...entry, order: next } : entry)
