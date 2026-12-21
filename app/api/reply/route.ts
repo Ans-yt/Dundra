@@ -40,7 +40,7 @@ export async function POST(request: Request) {
     if ((mode === "alternate" || mode === "continue") && !target) throw new RequestError("Choose a character reply first.");
     if ((mode === "alternate" || mode === "continue") && target?.opening) throw new RequestError("Choose a written opening, or send a message to begin the chat.");
     const card = promptCard(originalFields(item.id), item.instructions);
-    const cfg = withScopedRules(connectionAdvanced(connection.presetName),card.regex_scripts);
+    const cfg = withScopedRules(connectionAdvanced(connection),card.regex_scripts);
     const preset = cfg.enabled && cfg.presets ? cfg.library.find(p=>p.name===cfg.selected)?.preset : undefined;
     const files = body.media;
     if (files != null && files !== "" && (mode !== "send" || !validMedia(files, attachmentKinds(cfg.enabled && cfg.audio, cfg.enabled && cfg.video)))) {

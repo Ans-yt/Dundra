@@ -12,7 +12,7 @@ export async function summarizeChat(chatId: string, job: NonNullable<ReturnType<
   try {
     if (!connection || !(settings.model || connection.model)) throw new Error("Choose an available summary model in Memory → Advanced.");
     const model = settings.model || connection.model;
-    const config = connectionAdvanced(connection.presetName);
+    const config = connectionAdvanced(connection);
     const preset = config.enabled && config.presets ? config.library.find(item => item.name === config.selected)?.preset : undefined;
     const generation = { ...generationConfig().current, ...(preset && presetSettings(preset)), maxOutput: settings.output };
     const player = chat.persona || "Player";

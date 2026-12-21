@@ -23,7 +23,7 @@ function positiveInteger(value: unknown) {
 function chatSession(id: string) {
   const result = conversation(id);
   if (!result) throw new RequestError("Chat not found.", 404);
-  const cfg = withScopedRules(connectionAdvanced(chatModelConnection(id).connection.presetName),originalFields(result.chat.character_id).regex_scripts);
+  const cfg = withScopedRules(connectionAdvanced(chatModelConnection(id).connection),originalFields(result.chat.character_id).regex_scripts);
   if (cfg.enabled && cfg.regex) result.messages.forEach((m,i) => {
     if(m.reasoning) m.reasoning=applyRules(cfg,m.reasoning,6,"display",result.messages.length-1-i,m.player?.name || result.chat.persona || "you",result.chat.character);
     m.displayContent = applyRules(cfg,m.content,m.role==="user"?1:2,"display",result.messages.length-1-i,m.player?.name || result.chat.persona || "you",result.chat.character);
@@ -71,12 +71,12 @@ export async function POST(request: Request) {
         if (typeof content !== "string" || content.length > 2_000_000) throw new RequestError("Enter a message under 2,000,000 characters.");
         const current = conversation(id);
         const index = current?.messages.findIndex(m => m.id === body.messageId) ?? -1;
-        const edited = current && index >= 0 ? applyRules(withScopedRules(connectionAdvanced(chatModelConnection(id).connection.presetName),originalFields(current.chat.character_id).regex_scripts),content,current.messages[index].role==="user"?1:2,"save",current.messages.length-1-index,current.chat.persona || "you",current.chat.character,true) : content;
+        const edited = current && index >= 0 ? applyRules(withScopedRules(connectionAdvanced(chatModelConnection(id).connection),originalFields(current.chat.character_id).regex_scripts),content,current.messages[index].role==="user"?1:2,"save",current.messages.length-1-index,current.chat.persona || "you",current.chat.character,true) : content;
         const media = body.media;
         const message = current?.messages[index];
         if (message?.role === "user" && hasUnclosedPlan(edited)) throw new RequestError(unclosedPlanMessage);
         if (media != null) {
-          const cfg = connectionAdvanced(chatModelConnection(id).connection.presetName);
+          const cfg = connectionAdvanced(chatModelConnection(id).connection);
           const user = message?.role === "user";
           if (!validMedia(media, attachmentKinds(user && cfg.enabled && cfg.audio, user && cfg.enabled && cfg.video), message?.media)) {
             throw new RequestError("Choose up to 8 supported attachments, 8 MiB each and 24 MiB in total.");

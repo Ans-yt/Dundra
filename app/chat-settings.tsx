@@ -66,7 +66,8 @@ export function ChatSettings({ preferences, advanced, chatId, locked, error, onC
   const [memoryBook, setMemoryBook] = useState<string>();
   const [actionPrompts, setActionPrompts] = useState(preferences.options.actionPrompts);
   const [memory, setMemory] = useState(preferences.options.memory);
-  const [bonus, setBonus] = useState(preferences.options.bonus);
+  const [bonusDraft, setBonusDraft] = useState<ChatOptions["bonus"] | null>(null);
+  const bonus = bonusDraft ?? preferences.options.bonus;
   const draftKey = "dundra.generation." + chatId;
   const initial = preferences.options.generation;
   const [rememberGeneration, setRememberGeneration] = useState(false);
@@ -112,7 +113,7 @@ export function ChatSettings({ preferences, advanced, chatId, locked, error, onC
     setSaved(false);
     if (tab === "Settings") { clearDraft(); setRememberGeneration(false); setGeneration(opts.generation); setActionPrompts(opts.actionPrompts); }
     if (tab === "Memory") { setMemory(opts.memory); setAuthorNote(opts.authorNote); setNoteDepth(opts.noteDepth); }
-    if (tab === "Bonus") setBonus(opts.bonus);
+    if (tab === "Bonus") setBonusDraft(null);
     if (tab === "Customize") {
       setBackground(undefined); setView(opts.view); setFormats(opts.formats); setColorKey(null); setCustomColor(null);
       setTagInput(""); setTagError(""); onPreview(null);
@@ -140,15 +141,7 @@ export function ChatSettings({ preferences, advanced, chatId, locked, error, onC
       onPreview(null);
     }
     if (changes.memory !== undefined) setMemory(memory.trim());
-    if (changes.bonus) {
-      const endpoint = profiles.find(profile => profile.id === preferences.provider.id)?.endpoint;
-      setBonus(current => ({
-        ...current,
-        headerOrigin: !current.headers.length ? undefined
-          : JSON.stringify(current.headers) === JSON.stringify(preferences.options.bonus.headers) && preferences.options.bonus.headerOrigin
-            ? preferences.options.bonus.headerOrigin : endpoint ? new URL(endpoint).origin : undefined,
-      }));
-    }
+    if (changes.bonus) setBonusDraft(null);
   }
 
   function addThinkingTag() {
@@ -265,7 +258,8 @@ export function ChatSettings({ preferences, advanced, chatId, locked, error, onC
       })}
       {advanced.enabled && <button type="button" className="quiet" aria-pressed={tools} onClick={()=>{setTools(true);setEditingProfile(null);}}><SlidersHorizontal size={17} aria-hidden="true"/>Advanced</button>}
     </nav>
-    {advanced.enabled && tools ? <div className="chat-settings-body"><AdvancedControls config={advanced} inChat profilePreset={preferences.profilePreset} /></div> : editingProfile ? <div className="chat-settings-body chat-profile-editor">
+    {advanced.enabled && tools ? <div className="chat-settings-body"><AdvancedControls config={advanced}
+      chat={{ id: chatId, profileId: preferences.provider.id, profilePreset: preferences.profilePreset, preset: preferences.chatPreset }} /></div> : editingProfile ? <div className="chat-settings-body chat-profile-editor">
       <button type="button" className="quiet" onClick={() => setEditingProfile(null)}><ArrowLeft size={15} /> Model profiles</button>
       <h3>{editingProfile === "new" ? "New model profile" : "Edit model profile"}</h3>
       <ModelSettingsForm key={editingProfile} initialProfile={editingProfile} onSaved={(model) => void (async () => {
@@ -337,7 +331,7 @@ export function ChatSettings({ preferences, advanced, chatId, locked, error, onC
       <label>Insertion depth<input type="number" min={0} max={100} required value={noteDepth} onChange={event => { setNoteDepth(event.target.valueAsNumber); setSaved(false); }} /><small>0 places the note after the latest message.</small></label>
     </section>}
     {tab === "Bonus" && <ChatBonusSettings bonus={bonus} endpoint={profiles.find(profile => profile.id === preferences.provider.id)?.endpoint}
-      disabled={locked} change={next => { setBonus(next); setSaved(false); }} />}
+      disabled={locked} change={next => { setBonusDraft(next); setSaved(false); }} />}
     {tab === "Customize" && <>
     <details className="chat-settings-card chat-customize-section customize-disclosure">
       <summary>Appearance</summary>

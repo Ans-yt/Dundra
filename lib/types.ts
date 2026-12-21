@@ -44,6 +44,7 @@ export type ChatPreferences = {
   profileId: string | null;
   activeProfileId: string;
   profilePreset: string;
+  chatPreset: string | null;
   provider: Pick<ModelProfile, "id" | "name" | "model" | "thinking">;
   profiles: Pick<ModelProfile, "id" | "name" | "model" | "endpoint">[];
   thinkingLevel: string;

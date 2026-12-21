@@ -113,6 +113,11 @@ function database() {
       chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
       profile_id TEXT, thinking_profile_id TEXT, thinking_level TEXT NOT NULL DEFAULT ''
     );
+    CREATE TABLE IF NOT EXISTS chat_presets (
+      chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+      profile_id TEXT NOT NULL, preset TEXT NOT NULL,
+      PRIMARY KEY (chat_id, profile_id)
+    );
     CREATE TABLE IF NOT EXISTS new_chat_generation (id INTEGER PRIMARY KEY CHECK(id=1), settings TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS chat_options (
       chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
@@ -199,15 +204,42 @@ function database() {
 
 export function advancedConfig(): Advanced {
   const row = database().prepare("SELECT config FROM advanced_config WHERE id=1").get();
-  return row ? {...defaults, ...JSON.parse(String(row.config))} : defaults;
+  return row ? {...defaults, ...JSON.parse(String(row.config))} : { ...defaults, library: [] };
 }
-export function connectionAdvanced(presetName: string) {
+
+// null inherits the profile or global default. "" explicitly uses Dundra settings.
+export function connectionAdvanced({ presetName, chatPreset }: { presetName: string; chatPreset?: string | null }) {
   const config = advancedConfig();
-  return config.enabled && presetName && config.library.some(entry => entry.name === presetName)
-    ? { ...config, presets: true, selected: presetName } : config;
+  if (chatPreset === "") return { ...config, presets: false, selected: "" };
+  const selected = chatPreset ?? presetName;
+  return config.enabled && selected && config.library.some(entry => entry.name === selected)
+    ? { ...config, presets: true, selected } : config;
 }
-export function saveAdvanced(config: Advanced) {
-  database().prepare("INSERT OR REPLACE INTO advanced_config VALUES (1, ?)").run(JSON.stringify(config));
+
+type ChatPresetSelection = { id: string; profileId: string; preset: string | null };
+
+export function saveAdvanced(config: Advanced, chat?: ChatPresetSelection, removed: string[] = []) {
+  transaction(db => {
+    if (chat) {
+      if (!db.prepare("SELECT 1 FROM chats WHERE id = ?").get(chat.id)) throw new RequestError("Chat not found.", 404);
+      if (chatModelConnection(chat.id).connection.id !== chat.profileId) {
+        throw new RequestError("The model profile changed. Reopen the chat and try again.", 409);
+      }
+      if (chat.preset && !config.library.some(entry => entry.name === chat.preset)) {
+        throw new RequestError("Choose an available preset.");
+      }
+      if (chat.preset === null) {
+        db.prepare("DELETE FROM chat_presets WHERE chat_id = ? AND profile_id = ?").run(chat.id, chat.profileId);
+      } else {
+        db.prepare("INSERT OR REPLACE INTO chat_presets VALUES (?, ?, ?)").run(chat.id, chat.profileId, chat.preset);
+      }
+    }
+    for (const name of removed) {
+      db.prepare("DELETE FROM chat_presets WHERE preset = ?").run(name);
+      db.prepare("DELETE FROM profile_presets WHERE preset = ?").run(name);
+    }
+    db.prepare("INSERT OR REPLACE INTO advanced_config VALUES (1, ?)").run(JSON.stringify(config));
+  });
 }
 const loreTables = { chat: "chat_lorebooks", character: "character_lorebooks", persona: "persona_lorebooks" } as const;
 const loreOwners = { chat: "chats", character: "characters", persona: "personas" } as const;
@@ -491,6 +523,7 @@ export function removeModelProfile(id: string) {
   if (id === DEFAULT_MODEL_PROFILE) throw new RequestError("Keep the default profile. You can edit its settings.");
   transaction((db) => {
     if (!db.prepare("DELETE FROM model_profiles WHERE id = ?").run(id).changes) throw new RequestError("Model profile not found.", 404);
+    db.prepare("DELETE FROM chat_presets WHERE profile_id = ?").run(id);
     db.prepare("UPDATE chat_preferences SET profile_id = NULL WHERE profile_id = ?").run(id);
     db.prepare("UPDATE chat_preferences SET thinking_profile_id = NULL, thinking_level = '' WHERE thinking_profile_id = ?").run(id);
   });
@@ -503,14 +536,16 @@ export function chatModelConnection(id: string) {
   const connection = pinned ?? modelConnection();
   const level = row?.thinking_profile_id === connection.id ? String(row.thinking_level) : "";
   const thinkingLevel = connection.thinking.enabled && connection.thinking.levels.includes(level) ? level : "";
-  return { connection, profileId: pinned?.id ?? null, thinkingLevel };
+  const choice = database().prepare("SELECT preset FROM chat_presets WHERE chat_id = ? AND profile_id = ?").get(id, connection.id);
+  const chatPreset = choice ? String(choice.preset) : null;
+  return { connection: { ...connection, chatPreset }, profileId: pinned?.id ?? null, thinkingLevel };
 }
 
 export function chatPreferences(id: string, session?: Conversation): ChatPreferences {
   const { connection, profileId, thinkingLevel } = chatModelConnection(id);
   const { id: providerId, name, model, thinking } = connection;
   const generation = generationConfig();
-  const cfg = connectionAdvanced(connection.presetName);
+  const cfg = connectionAdvanced(connection);
   const preset = cfg.enabled && cfg.presets ? cfg.library.find(entry => entry.name === cfg.selected)?.preset : undefined;
   const options = chatOptions(id, preset);
   const inherited = { ...generation.current, ...(preset && presetSettings(preset)) };
@@ -581,7 +616,9 @@ export function chatPreferences(id: string, session?: Conversation): ChatPrefere
   }
   const background = database().prepare("SELECT version FROM chat_backgrounds WHERE id = ?").get(id);
   return {
-    profileId, thinkingLevel, profilePreset: cfg.presets && cfg.selected === connection.presetName ? connection.presetName : "", activeProfileId: activeModelProfile(),
+    profileId, thinkingLevel, activeProfileId: activeModelProfile(),
+    profilePreset: cfg.library.some(entry => entry.name === connection.presetName) ? connection.presetName : "",
+    chatPreset: connection.chatPreset,
     provider: { id: providerId, name, model, thinking },
     profiles: savedModelProfiles().map(({ id, name, model, endpoint }) => ({ id, name, model, endpoint })),
     options, generationDefaults, tokens, loreWarning, loreMatches, memoryStatus: status,
@@ -1058,6 +1095,7 @@ export function forkChat(id: string, through: number) {
       current.chat.character_id, current.chat.persona_id, new Date().toISOString());
     db.prepare(`INSERT INTO chat_preferences SELECT ?, profile_id, thinking_profile_id, thinking_level FROM chat_preferences WHERE chat_id = ?`).run(branch, id);
     db.prepare("INSERT INTO chat_options (chat_id, config) SELECT ?, config FROM chat_options WHERE chat_id = ?").run(branch, id);
+    db.prepare("INSERT INTO chat_presets SELECT ?, profile_id, preset FROM chat_presets WHERE chat_id = ?").run(branch, id);
     db.prepare("INSERT INTO chat_transfer_headers SELECT ?,metadata FROM chat_transfer_headers WHERE chat_id=?").run(branch,id);
     db.prepare("INSERT INTO chat_lorebooks SELECT ?, lorebook_id FROM chat_lorebooks WHERE owner_id = ?").run(branch, id);
     db.prepare("INSERT INTO chat_backgrounds SELECT ?, version, mime, image FROM chat_backgrounds WHERE id = ?").run(branch, id);

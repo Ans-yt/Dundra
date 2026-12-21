@@ -915,6 +915,17 @@ select:disabled { opacity: .58; }
   @keyframes effort-label { from { opacity:.45; transform:translateY(2px); } }
 }
 .advanced-controls {display:grid;gap:12px}
+.chat-preset-source {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-top: -6px;
+  color: var(--muted);
+  font-size: .8rem;
+}
+.chat-preset-source .quiet { min-height: 28px; padding: 3px 6px; color: var(--violet); }
 .advanced-controls label.advanced-toggle {
   display: flex;
   align-items: center;
