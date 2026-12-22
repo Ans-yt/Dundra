@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ClipboardPaste, BookOpen, ChevronDown, ChevronRight, Copy, Download, FlaskConical, Image as ImageIcon, Pencil, Plus, Search, Trash2, Undo2, Upload, X } from "lucide-react";
+import { Bookmark, LibraryBig, TriangleAlert, ClipboardPaste, BookOpen, ChevronDown, ChevronRight, Copy, Download, FlaskConical, Image as ImageIcon, Pencil, Plus, Search, Trash2, Undo2, Upload, X } from "lucide-react";
 import { blankLoreEntry, lorebookFileLimit, loreEntryLimit, type Lorebook, type LoreEntry, type LoreResult, type LoreScope } from "../lib/lorebook";
 import { AppAlert } from "./alerts";
 import { readResponse } from "./request";
@@ -14,7 +14,7 @@ import { downloadJson } from "./tavern-editors";
 import type { ChatPreferences } from "../lib/types";
 
 const api = "/api/lorebooks";
-type Links = { books: { id: string; name: string; count: number }[]; direct: string[]; inherited: string[]; memoryBookId?: string | null };
+type Links = { books: { id: string; name: string; count: number }[]; direct: string[]; inherited: string[]; character?: string[]; persona?: string[]; memoryBookId?: string | null };
 const empty: Links = { books: [], direct: [], inherited: [] };
 
 async function read<T>(query = "", body?: object): Promise<T> {
@@ -27,7 +27,7 @@ async function read<T>(query = "", body?: object): Promise<T> {
 function changed() { window.dispatchEvent(new Event("lorebooks-change")); }
 
 function useBooks(query: string, enabled = true, refreshKey?: string | null) {
-  const [data, setData] = useState(empty);
+  const [data, setData] = useState<Links | null>(null);
   const [error, setError] = useState<Problem | null>(null);
   useEffect(() => {
     if (!enabled) return;
@@ -43,13 +43,14 @@ function useBooks(query: string, enabled = true, refreshKey?: string | null) {
     window.addEventListener("lorebooks-change", refresh);
     return () => { active = false; window.removeEventListener("lorebooks-change", refresh); };
   }, [query, enabled, refreshKey]);
-  return { data, error, setData };
+  return { data: data ?? empty, loading: data === null && !error, error, setData };
 }
 
 export function LoreLinks({ scope, id, contextKey, disabled, matches, draft, warning }: { warning?: string; matches?: ChatPreferences['loreMatches']; draft?: string; scope: LoreScope; id: string; contextKey?: string | null; disabled?: boolean }) {
   const [open, setOpen] = useState(false);
   const [manage, setManage] = useState<{ book?: string; entry?: string }>();
   const [search, setSearch] = useState("");
+  const [showMatches, setShowMatches] = useState(true);
   const links = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     if (!open || manage) return;
@@ -62,51 +63,118 @@ export function LoreLinks({ scope, id, contextKey, disabled, matches, draft, war
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Problem | null>(null);
   const query = "?" + new URLSearchParams({ scope, owner: id });
-  const { data, error: loadError, setData } = useBooks(query, scope === "chat" || open, contextKey);
+  const { data, loading, error: loadError, setData } = useBooks(query, scope === "chat" || open, contextKey);
   const active = data.books.filter(book => data.direct.includes(book.id) || data.inherited.includes(book.id));
+  const names = new Map(data.books.map(book => [book.id, book.name]));
+  const filter = data.books.length > 4 ? search.trim().toLowerCase() : "";
+  const visible = filter ? data.books.filter(book => book.name.toLowerCase().includes(filter)) : data.books;
+  const isChat = scope === "chat";
+  const label = !isChat ? "Linked lorebooks" : active.length === 1 ? active[0].name
+    : active.length ? active.length + " lorebooks" : "Lorebooks";
+  const matchCount = matches?.length ?? 0;
+  const matchLabel = matchCount === 1 ? "1 active entry" : matchCount + " active entries";
+  const title = [active.map(book => book.name).join(", ") || label, isChat && matchLabel, warning].filter(Boolean).join(" · ");
+
+  async function toggleBook(bookId: string, linked: boolean) {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    setData({ ...data, direct: linked ? data.direct.filter(key => key !== bookId) : [...data.direct, bookId] });
+    try {
+      await read("", { action: "link", scope, owner: id, id: bookId, enabled: !linked });
+      changed();
+    } catch (cause) {
+      setData(data);
+      setError(networkProblem(cause, "Update lorebook link"));
+    } finally { setBusy(false); }
+  }
+
   return <>
     <details ref={links} onKeyDown={event => {
       if (event.key === "Escape" && !manage && links.current?.open) {
         links.current.open = false;
         links.current.querySelector("summary")?.focus();
       }
-    }} className={"lore-links lore-links-" + scope} onToggle={event => setOpen(event.currentTarget.open)}>
-      <summary title={warning} className={scope === "persona" ? "persona-lore-summary" : "secondary"}><BookOpen size={15} aria-hidden="true" />
-        <span>{warning && "⚠ "}{scope === "persona" ? "Linked lorebooks" : "Lorebooks"}{scope === "chat" ? ": " + (active.length === 1 ? active[0].name : active.length || "None") : ""}</span>
-        <ChevronDown size={13} aria-hidden="true" /></summary>
+    }} className={"lore-links lore-links-" + scope} onToggle={event => {
+      const expanded = event.currentTarget.open;
+      setOpen(expanded);
+      if (!expanded) setSearch("");
+    }}>
+      <summary title={title} className={isChat ? "lore-trigger" : "persona-lore-summary"}
+        aria-label={isChat ? (active.length ? "Lorebooks · " : "") + title : undefined} data-linked={active.length > 0}>
+        {warning ? <TriangleAlert className="book-warning" size={16} /> : <BookOpen size={16} aria-hidden="true" />}
+        <span>{label}</span>
+        {matchCount > 0 && <span className="book-activity" title={matchLabel + " in saved chat"}>
+          <Bookmark size={12} fill="currentColor" aria-hidden="true" />{matchCount}
+        </span>}
+        <ChevronDown size={14} aria-hidden="true" />
+      </summary>
       <div className="lore-menu">
+        {isChat && <div className="book-menu-heading">
+          <h2>Lorebooks</h2>
+          <span role="status">{active.length} linked</span>
+        </div>}
         {(error || loadError) && <AppAlert {...(error || loadError)!} />}
         {warning && <AppAlert tone="warning" message={warning} />}
-        {!data.books.length && <p>No lorebooks yet.</p>}
-        {data.books.length > 4 && search && !data.books.some(book => book.name.toLowerCase().includes(search.trim().toLowerCase())) && <small>No books found</small>}
-        {data.books.length > 4 && <input className="book-filter" type="search" aria-label="Filter lorebooks" placeholder="Find a lorebook…" value={search} onChange={event => setSearch(event.target.value)} />}
-        {data.books.filter(book => data.books.length <= 4 || book.name.toLowerCase().includes(search.trim().toLowerCase())).map(book => {
-          const linked = data.direct.includes(book.id);
-          const inherited = data.inherited.includes(book.id);
-          return <div key={book.id} className="book-link-row">
-            <label className="lore-link-option">
-            <input type="checkbox" checked={linked || inherited} disabled={disabled || busy || book.id === data.memoryBookId || (inherited && !linked)} onChange={async () => {
-              setBusy(true);
-              setError(null);
-              setData({ ...data, direct: linked ? data.direct.filter(key => key !== book.id) : [...data.direct, book.id] });
-              try { await read("", { action: "link", scope, owner: id, id: book.id, enabled: !linked }); changed(); }
-              catch (cause) { setData(data); setError(networkProblem(cause, "Update lorebook link")); }
-              finally { setBusy(false); }
-            }} /><span>{book.name}<small>{book.id === data.memoryBookId ? (inherited ? "Chat memory" : "Memory paused") : inherited ? "Character or persona" : book.count + (book.count === 1 ? " entry" : " entries")}</small></span>
-          </label>
-          <button type="button" className="quiet" title="Edit lorebook" aria-label={"Edit " + book.name} onClick={() => setManage({ book: book.id })}><Pencil size={14}/></button>
-          </div>;
-        })}
-        {!!matches?.length && <div className="book-matches">
-          <small>Matches in saved chat · {matches.length}</small>
-          {matches.map(match => !match.bookId
-            ? <div key={"card/" + match.id}>{match.name} <small>Character card</small></div>
-            : <button type="button" key={match.bookId + "/" + match.id}
-            onClick={() => setManage({ book: match.bookId, entry: match.id })}>
-            <span>{match.name}</span><ChevronRight size={14}/>
-          </button>)}
+        {data.books.length > 4 && <div className="book-filter">
+          <Search size={16} aria-hidden="true" />
+          <input type="search" aria-label="Filter lorebooks" placeholder="Find a lorebook…" value={search}
+            onChange={event => setSearch(event.target.value)} />
         </div>}
-        <button type="button" className="secondary" onClick={() => setManage({})}>Manage lorebooks</button>
+        <div className="book-options" role="group" aria-label="Link lorebooks" aria-busy={busy || loading}>
+          {!visible.length && !loadError && <p role="status">
+            {loading ? "Loading lorebooks…" : filter ? "No matching lorebooks" : "No lorebooks yet."}
+          </p>}
+          {visible.map(book => {
+            const linked = data.direct.includes(book.id);
+            const inherited = data.inherited.includes(book.id);
+            const memory = book.id === data.memoryBookId;
+            const origins = [
+              data.character?.includes(book.id) && "character",
+              data.persona?.includes(book.id) && "persona",
+            ].filter(Boolean).join(" and ");
+            const source = memory ? (inherited ? "Chat memory" : "Memory paused")
+              : origins ? (linked ? "Also from " : "From ") + origins : "";
+            return <div key={book.id} className="book-link-row">
+              <label className="lore-link-option">
+                <input type="checkbox" checked={linked || inherited} disabled={disabled || memory || (inherited && !linked)}
+                  aria-disabled={busy || undefined} onChange={() => void toggleBook(book.id, linked)} />
+                <span className="book-link-name">{book.name}
+                  {source && <small>{source}</small>}
+                </span>
+                <span className="book-size">{book.count} {book.count === 1 ? "entry" : "entries"}</span>
+              </label>
+              <button type="button" className="book-edit" title="Edit lorebook" aria-label={"Edit " + book.name}
+                onClick={() => setManage({ book: book.id })}><Pencil size={15} aria-hidden="true" /></button>
+            </div>;
+          })}
+        </div>
+        {!!matches?.length && <section className="book-matches">
+          <button type="button" className="book-matches-toggle" aria-expanded={showMatches}
+            onClick={() => setShowMatches(value => !value)}>
+            <span>Active in saved chat</span><span className="book-match-count">{matches.length}</span>
+            <ChevronDown size={15} aria-hidden="true" />
+          </button>
+          {showMatches && <div className="book-match-list">
+            {matches.map(match => {
+              const source = match.bookId ? names.get(match.bookId) : "Character card";
+              const content = <>
+                <Bookmark size={14} aria-hidden="true" />
+                <span>{match.name}</span>
+                {source && <small title={source}>{source}</small>}
+              </>;
+              return match.bookId
+                ? <button className="book-match" type="button" key={match.bookId + "/" + match.id}
+                  onClick={() => setManage({ book: match.bookId, entry: match.id })}>
+                  {content}<ChevronRight size={15} aria-hidden="true" />
+                </button>
+                : <div className="book-match" key={"card/" + match.id}>{content}</div>;
+            })}
+          </div>}
+        </section>}
+        <button type="button" className="book-manage" onClick={() => setManage({})}>
+          <LibraryBig size={16} aria-hidden="true" />Manage lorebooks
+        </button>
       </div>
     </details>
     {manage && <PresetDialog title="Lorebooks" close={() => setManage(undefined)}>

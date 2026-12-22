@@ -124,8 +124,7 @@
 @media (hover:hover) {
   :is(.settings-results,.book-directory) button:hover,
   :root[data-scheme="midnight"] :is(.book-directory button,.card-actions .secondary):hover,
-  .book-link-row:hover, .lore-entry:not([open]) > summary:hover { background-color: var(--raised); }
-  .book-matches button:hover { color: var(--violet); }
+  .lore-entry:not([open]) > summary:hover { background-color: var(--raised); }
   .book-directory button:hover svg:last-child { transform: translateX(3px); }
   .library-grid .character-card:hover { border-color: var(--plum-line); }
 }

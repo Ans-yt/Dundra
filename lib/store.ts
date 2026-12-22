@@ -313,12 +313,13 @@ function loreTargets(id: string): ChatLoreTargets | undefined {
 }
 
 function linksForChat(chat: ChatLoreTargets) {
-  const inherited = [...new Set([...loreLinks("character", chat.character_id),
-    ...(chat.persona_id ? loreLinks("persona", chat.persona_id) : [])])];
+  const character = loreLinks("character", chat.character_id);
+  const persona = chat.persona_id ? loreLinks("persona", chat.persona_id) : [];
+  const inherited = [...new Set([...character, ...persona])];
   const memory = database().prepare("SELECT book_id FROM chat_memory WHERE chat_id=?").get(chat.id);
   const memoryBookId = memory?.book_id ? String(memory.book_id) : null;
   if (memoryBookId && chatOptions(chat.id).autoMemory.book) inherited.push(memoryBookId);
-  return { inherited, direct: loreLinks("chat", chat.id), memoryBookId };
+  return { inherited, character, persona, direct: loreLinks("chat", chat.id), memoryBookId };
 }
 
 export function chatLorebookLinks(id: string) {

@@ -84,6 +84,11 @@ function htmlBlocks() {
     const nodes: MarkdownRoot["children"] = [];
     for (let index = 0; index < tree.children.length; index++) {
       const node = tree.children[index];
+      // Markdown parses the underscore in this preset wrapper as plain text.
+      // Match the source so escaped examples and code remain visible.
+      if (node.type === "paragraph" && node.position && node.children.length === 1 &&
+        node.children[0].type === "text" && /^\s*<\/?internal_states\s*>\s*$/i.test(
+          source.slice(node.position.start.offset, node.position.end.offset))) continue;
       if (node.type !== "html") { nodes.push(node); continue; }
       const opening = blockOpening.exec(node.value);
       const start = node.position?.start.offset;

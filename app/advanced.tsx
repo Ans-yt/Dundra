@@ -83,7 +83,7 @@ export function AdvancedControls({ config, chat }: { config: Advanced; chat?: Ch
     if (!selected) return Promise.resolve(false);
     return save({ rules: globalRules, savePreset: { ...selected, preset: withPresetRegex(selected.preset, scripts) } });
   }
-  const toggle=(key:"enabled"|"presets"|"regex"|"audio"|"video",label:string)=><label className="advanced-toggle" data-option={key}><input className="preset-switch" type="checkbox" disabled={busy} checked={cfg[key]} onChange={e=>void save({[key]:e.target.checked})}/><span>{label}</span></label>;
+  const toggle=(key:"enabled"|"presets"|"regex"|"audio"|"video",label:string)=><label className="advanced-toggle" data-option={key}><input className="preset-switch" type="checkbox" role="switch" disabled={busy} checked={cfg[key]} onChange={e=>void save({[key]:e.target.checked})}/><span>{label}</span></label>;
   return <section className="settings-panel advanced-controls"><h2>Advanced</h2>
     {!chat && <>{toggle("enabled", "Enable advanced mode")}
       {!cfg.enabled && <p className="settings-hint">Turn on advanced mode to manage presets, regex scripts, audio and video attachments.</p>}
@@ -111,7 +111,7 @@ export function AdvancedControls({ config, chat }: { config: Advanced; chat?: Ch
       <PresetEditor key={selected.name + ":" + importVersion} name={selected.name} initial={selected.preset} busy={busy}
         save={preset => save({ savePreset: { ...selected, preset } })} />
       {presetRules.length > 0 && <label className="advanced-toggle">
-        <input className="preset-switch" type="checkbox" disabled={busy} checked={cfg.regex && selected.bundledRegex !== false}
+        <input className="preset-switch" type="checkbox" role="switch" disabled={busy} checked={cfg.regex && selected.bundledRegex !== false}
           onChange={event => {
             const bundledRegex = event.target.checked;
             void save({
