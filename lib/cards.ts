@@ -1,4 +1,5 @@
 import { crc32, inflateSync } from "node:zlib";
+import { parseFragment } from "parse5";
 import { RequestError } from "./http";
 import type { Character } from "./types";
 
@@ -137,6 +138,36 @@ export function promptCard(original: CardFields, instructions: string): CardFiel
     system_prompt: "", post_history_instructions: "" };
 }
 
+// Janitor-S legacy exports put the public HTML bio in personality and the
+// actual character definition in description. Keep the bio out of the prompt.
+function normalizeJanitorCard(fields: CardFields) {
+  if (fields.description && fields.personality && /<(?:h[1-6]|p|div|span)\b/i.test(fields.personality)) {
+    fields.creator_notes = [fields.creator_notes, fields.personality].filter(Boolean).join("\n\n");
+    fields.personality = "";
+  }
+  if (fields.scenario === ".") fields.scenario = "";
+  // A missing colon would make the next reply part of the previous speaker's example.
+  fields.mes_example = fields.mes_example?.replace(/^[ \t]*(\{\{(?:user|char)\}\})[ \t]+(?=[^\s:])/gim, "$1: ");
+}
+
+function cardSummary(text: string) {
+  // Only parse enough for the library preview. Keep the complete source on the card.
+  const preview = text.slice(0, 16_384);
+  if (!/<(?:p|div|span|h[1-6]|br|strong|em|ul|ol|img|a)\b/i.test(preview)) return text.slice(0, 600);
+  const stack = parseFragment(preview).childNodes.reverse();
+  const parts: string[] = [];
+  while (stack.length) {
+    const node = stack.pop()!;
+    if ("value" in node) parts.push(node.value);
+    else if ("tagName" in node && !["style", "script", "template"].includes(node.tagName)) {
+      if (/^(?:p|div|br|h[1-6]|li)$/.test(node.tagName)) parts.push("\n");
+      for (let i = node.childNodes.length - 1; i >= 0; i--) stack.push(node.childNodes[i]);
+    }
+  }
+  const summary = parts.join("").replace(/[^\S\n]+/g, " ").replace(/ *\n\s*/g, "\n").trim();
+  return summary.length <= 600 ? summary : summary.slice(0, 599).replace(/\s+\S*$/, "") + "…";
+}
+
 export function normalizeCard(value: unknown, source = ""): CardDraft {
   const wrapper = object(value);
   const inner = object(wrapper.data);
@@ -149,6 +180,8 @@ export function normalizeCard(value: unknown, source = ""): CardDraft {
     throw new RequestError("This file does not contain a supported character card.");
   }
   const original: CardFields = Object.fromEntries(keys.map((key) => [key, string(card[key])]));
+  const tool = object(object(card.metadata).tool);
+  if (tool.name === "Janitor-S" && (!wrapper.spec || wrapper.spec === "chara_card_v1")) normalizeJanitorCard(original);
   original.extras = Object.fromEntries(["assets","nickname","creator_notes_multilingual","source","group_only_greetings","creation_date","modification_date"].filter(key => card[key] !== undefined).map(key => [key, card[key]]));
   const book = object(card.character_book);
   if (book.entries && typeof book.entries === "object" && JSON.stringify(book).length <= 500_000) original.character_book = book;
@@ -166,7 +199,7 @@ export function normalizeCard(value: unknown, source = ""): CardDraft {
   const tags = cardTags(card.tags);
   return {
     character: { id: crypto.randomUUID(), name, nickname,
-      description: (string(own.description) || original.creator_notes || original.description || "").slice(0, 600),
+      description: string(own.description).slice(0, 600) || cardSummary(original.creator_notes || original.description || ""),
       creator: string(card.creator).slice(0, 100), source, greeting, instructions,
       alternateGreetings: alternateGreetings(card.alternate_greetings ?? card.alternateGreetings), tags: "" },
     tags, original,
