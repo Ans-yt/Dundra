@@ -4,7 +4,13 @@ First off, this is fully vibe-coded. I didn’t really want to waste time here.
 
 I made this because I like how easy Jan\*\*\*\*.ai is to set up (yk yk), but I find it restrictive, and there are fewer and fewer bots I actually like. Some of the stuff I’ve seen on the SillyTavern subreddit had me baffled. I’m here for adventure, worldbuilding, and that kind of thing.
 
-So I made Dundra. It’s my mix of Jan\*\*\*\*.ai and SillyTavern. Easy to set up, easy to use, with HTML, image and audio input, and regex. Group chats, extensions, and image generation are on my list.
+So I made Dundra. It’s my mix of Jan\*\*\*\*.ai and SillyTavern. Easy to set up, easy to use, with HTML, image and audio input, and regex. Group chats and image generation are on my list.
+
+## Extensions
+
+Open **Settings → Extensions**, paste a public GitHub repository URL or upload a ZIP (5 MiB max), then enable it. Only enable code you trust. Enabled extensions apply across this workspace and can change saved assistant messages.
+
+Dundra supports a subset of SillyTavern extensions. Include a root `manifest.json` with `display_name`, `version` and `js`, and bundle all JavaScript modules locally. Each event gets a fresh QuickJS environment with no browser UI, network, server modules or API credentials. Via `SillyTavern.getContext()`, register a handler for `MESSAGE_RECEIVED`, `MESSAGE_EDITED`, `MESSAGE_SWIPED` or a fallback `GENERATION_ENDED`. Chat text includes up to 500 preceding messages. Only the target assistant message’s `mes` and private `extra` are saved, separately per swipe. Registered slash commands can target the latest assistant reply or a zero-based message number. Disable to pause processing. Removing an extension deletes its local metadata, including recovery copies.
 
 ## Install and run
 

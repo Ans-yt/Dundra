@@ -1,5 +1,3 @@
-export const memoryPromptLimit = 4_000;
-
 type MemoryTemplate = { id: string; name: string; prompt: string };
 export type AutoMemory = {
   enabled: boolean;
@@ -8,6 +6,7 @@ export type AutoMemory = {
   model: string;
   templateId: string;
   templates: MemoryTemplate[];
+  customLimits?: boolean;
   input: number;
   previous: number;
   output: number;
@@ -17,10 +16,10 @@ export type AutoMemory = {
 
 export const memoryLimits = {
   every: { min: 1, max: 1000 },
-  input: { min: 128, max: 128_000 },
-  previous: { min: 0, max: 8192 },
-  output: { min: 64, max: 8192 },
-  suggested: { min: 0, max: 8192 },
+  input: { min: 128 },
+  previous: { min: 0 },
+  output: { min: 64 },
+  suggested: { min: 0 },
 } as const;
 
 export const defaultAutoMemory: AutoMemory = {
@@ -32,6 +31,12 @@ export const defaultAutoMemory: AutoMemory = {
     { id: "relationships", name: "Characters and relationships", prompt: "Track the cast’s evolving relationships, motives, promises, conflicts, boundaries, and what each character knows. Record the events that caused a change and the emotional state at the end of the scene. Use each character’s name where it helps disambiguate." },
   ],
 };
+
+// Preserve existing custom budgets, but don't treat the old defaults as a user choice.
+export function usesMemoryLimits(settings: AutoMemory) {
+  return settings.customLimits ?? (["input", "previous", "output", "suggested"] as const)
+    .some(key => settings[key] !== defaultAutoMemory[key]);
+}
 
 export type Summarize = (revision?: { covered: number; previous: string; summary: string }) => Promise<boolean>;
 export type SummaryCheckpoint = { through: number; summary: string };

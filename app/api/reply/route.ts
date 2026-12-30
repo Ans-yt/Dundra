@@ -7,7 +7,8 @@ import { promptCard } from "../../../lib/cards";
 import { withEmbeddedLore } from "../../../lib/lorebook";
 import { asFiles, attachmentKinds, mediaRequestLimit, validMedia } from "../../../lib/attachment";
 import { arrangePreset, messageCost } from "../../../lib/preset-prompt";
-import { resolveChatMedia, beginMemorySummary, connectionAdvanced, originalFields, loreTiming, character, linkedChatLorebooks, chatModelConnection, chatOptions, conversation, finishReply, generationConfig, memoryStatus, persona, type ReplyAction } from "../../../lib/store";
+import { prepareExtensions } from "../../../lib/extensions";
+import { database, resolveChatMedia, beginMemorySummary, connectionAdvanced, originalFields, loreTiming, character, linkedChatLorebooks, chatModelConnection, chatOptions, conversation, finishReply, generationConfig, memoryStatus, persona, type ReplyAction } from "../../../lib/store";
 import { errorDiagnostic, failure, field, fields, RequestError } from "../../../lib/http";
 import { generate } from "../../../lib/provider";
 import { after } from "next/server";
@@ -174,7 +175,7 @@ export async function POST(request: Request) {
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
-        const emit = (event: { delta?: string; reasoning?: string; thinkingMs?: number; display?: string; done?: true; draft?: string; automationIds?: string[]; error?: string; details?: string }) => controller.enqueue(encoder.encode(JSON.stringify(event) + "\n"));
+        const emit = (event: { delta?: string; reasoning?: string; thinkingMs?: number; display?: string; done?: true; draft?: string; automationIds?: string[]; warning?: string; error?: string; details?: string }) => controller.enqueue(encoder.encode(JSON.stringify(event) + "\n"));
         let publishTimer: ReturnType<typeof setTimeout> | undefined;
         try {
           let reply = "";
@@ -261,10 +262,13 @@ export async function POST(request: Request) {
           const content = mode === "continue" ? target.content.trimEnd() + "\n\n" + expand(reply.trimStart())
             : mode === "alternate" ? expand(reply) : reply;
           if (content.length > 2_000_000) throw new Error("The combined reply exceeded the local storage limit.");
-          if (!finishReply(id, current.revision, action, content, reasoning.trim(), starts, thinkingMs)) {
+          const extensions = await prepareExtensions(database());
+          signal.throwIfAborted();
+          const saved = finishReply(id, current.revision, action, content, reasoning.trim(), starts, thinkingMs, extensions);
+          if (!saved) {
             throw new Error("This chat changed during generation. Reload it and try again.");
           }
-          emit({ done: true, automationIds: lore.automationIds });
+          emit({ done: true, automationIds: lore.automationIds, warning: saved.warning });
           if (action.mode === "send") {
             try {
               const job = beginMemorySummary(id);

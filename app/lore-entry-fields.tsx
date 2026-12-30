@@ -6,7 +6,7 @@ import { TokenCount, useTokenCounter } from "./token-count";
 import { loreImageBytes, loreImageLimit, type LoreEntry } from "../lib/lorebook";
 
 type Props = { entry: LoreEntry; depth: number; imagesEnabled?: boolean; onReading: (reading: boolean) => void; change: (patch: Partial<LoreEntry>) => void };
-type Flag = "constant" | "selective" | "case_sensitive" | "match_whole_words" | "useGroupScoring" |
+type Flag = "constant" | "selective" | "case_sensitive" | "allow_partial_words" | "useGroupScoring" |
   "groupOverride" | "excludeRecursion" | "preventRecursion" | "ignoreBudget" | "excludeCharacters";
 const triggers = ["normal", "continue", "swipe", "regenerate", "impersonate", "quiet"];
 
@@ -31,7 +31,7 @@ export function LoreEntryFields({ entry, depth, imagesEnabled, change, onReading
       {keywords("tags", "Entry tags (search only)")}
     </div>
     <label><span className="lore-content-label">Entry content<TokenCount value={tokens} label="Entry content"/></span>
-      <textarea rows={5} maxLength={20000} value={entry.content} onChange={e => change({ content: e.target.value })}/></label>
+      <textarea rows={5} maxLength={entry.id.startsWith("memory-through-") ? undefined : 20000} value={entry.content} onChange={e => change({ content: e.target.value })}/></label>
     {imagesEnabled && <LoreEntryImages images={entry.images ?? []} change={images => change({ images })} onReading={onReading} />}
     <div className="lore-fields lore-key-fields">{keywords("keys", "Activation keys")}{keywords("secondary_keys", "Secondary keys")}</div>
     <div className="lore-flags">{toggle("constant", "Always active")}{toggle("selective", "Use secondary keys")}</div>
@@ -46,7 +46,8 @@ export function LoreEntryFields({ entry, depth, imagesEnabled, change, onReading
         <option value="before_char">Before character</option><option value="after_char">After character</option><option value="at_depth">In chat at depth</option></select></label>
       <div className="lore-fields">{entry.position === "at_depth" && number("depth", "Insertion depth", 4, 0, 100)}{number("probability", "Activation chance (%)", 100, 0, 100)}</div>
       <label>Automation ID<input maxLength={150} value={entry.automationId || ""} placeholder="Optional" onChange={e => change({ automationId: e.target.value })}/></label>
-      <div className="lore-flags">{toggle("case_sensitive", "Case-sensitive")}{toggle("match_whole_words", "Whole words only")}{toggle("ignoreBudget", "Ignore lorebook budget")}</div>
+      <div className="lore-flags">{toggle("case_sensitive", "Case-sensitive")}{toggle("allow_partial_words", "Match inside words")}{toggle("ignoreBudget", "Ignore lorebook budget")}</div>
+      <small>Plain keys match whole words, including stretched spellings like “tempesssstttt” for “tempest”. Regex keys use their own rules.</small>
     </div></details>
     <details className="lore-section"><summary>Recursion and groups</summary><div>
       <small>Active entries can trigger other entries. Use a group to let only one of several matches appear.</small>

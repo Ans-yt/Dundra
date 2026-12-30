@@ -53,7 +53,7 @@ export type ChatPreferences = {
   tokens: { instructions: number; prompt: number; memory: number; persona: number; ordered: boolean; includesHistory: boolean };
   background: string | null;
 };
-export type ChatSession = Conversation & { preferences: ChatPreferences };
+export type ChatSession = Conversation & { preferences: ChatPreferences; commands?: string[]; warning?: string };
 export type ModelProfiles = {
   activeId: string;
   profiles: ModelProfile[];

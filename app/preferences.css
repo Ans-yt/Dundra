@@ -85,6 +85,28 @@
 .settings-content .settings-save { background: var(--page); }
 .settings-content :is(.settings-save,.model-actions,.lore-save-actions) :is(.primary,.secondary,.quiet) { min-height: var(--field-height); }
 .settings-content :is(input,textarea,select,button,summary) { scroll-margin-block: 90px; }
+.extension-install, .extension-line, .extension-commands, .extension-confirm {
+  display: flex; align-items: center; gap: 8px;
+}
+.extension-install, .extension-commands, .extension-confirm { flex-wrap: wrap; }
+.extension-install label { flex: 1 1 240px; position: relative; min-width: 0; }
+.extension-install label svg { position: absolute; top: 50%; left: 12px; transform: translateY(-50%); color: var(--muted); }
+.extension-settings .extension-install input[type="url"] { padding-inline-start: 36px; width: 100%; }
+.extension-install :is(button,input[type="url"]) { min-height: var(--field-height); }
+.extension-install input[hidden], .extension-settings [role="status"]:empty { display: none; }
+.extension-entry { border-top: 1px solid var(--line); padding-top: 14px; min-width: 0; }
+.extension-line > svg { color: var(--violet); margin-right: 4px; }
+.extension-line > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.extension-line small { display: block; margin-top: 2px; }
+.extension-commands { margin: 10px 0 0 30px; }
+.extension-commands code { font-size: .82rem; padding: 3px 7px; color: var(--violet); background: var(--page); border-radius: 5px; overflow-wrap: anywhere; }
+.extension-confirm { justify-content: flex-end; margin-top: 12px; }
+.extension-confirm small { flex: 1 1 220px; }
+@media (max-width: 620px) {
+  .extension-install label { flex-basis: 100%; }
+  .extension-install button { flex: 1; }
+}
+
 .settings-content .generation-inputs { gap: 18px; }
 .settings-content .generation-inputs input[type="number"] { text-align: center; }
 .settings-content .advanced-toggle + .advanced-toggle { border-top: 1px solid var(--line); padding-top: 12px; }

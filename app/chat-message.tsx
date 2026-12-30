@@ -89,6 +89,17 @@ function htmlBlocks() {
       if (node.type === "paragraph" && node.position && node.children.length === 1 &&
         node.children[0].type === "text" && /^\s*<\/?internal_states\s*>\s*$/i.test(
           source.slice(node.position.start.offset, node.position.end.offset))) continue;
+      // A single newline can leave the wrapper attached to the preceding prose.
+      if (node.type === "paragraph" && node.position && tree.children[index + 1]?.type === "html" &&
+          /\n[ \t]*<internal_states\s*>\s*$/i.test(source.slice(node.position.start.offset, node.position.end.offset))) {
+        const last = node.children.at(-1);
+        if (last?.type === "text") {
+          last.value = last.value.replace(/(?:\n|^)[ \t]*<internal_states\s*>\s*$/i, "");
+          if (!last.value) node.children.pop();
+          if (node.children.at(-1)?.type === "break") node.children.pop();
+          if (!node.children.length) continue;
+        }
+      }
       if (node.type !== "html") { nodes.push(node); continue; }
       const opening = blockOpening.exec(node.value);
       const start = node.position?.start.offset;

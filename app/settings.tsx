@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { BookOpen, Cable, ChevronRight, Palette, Search, SlidersHorizontal, TextQuote } from "lucide-react";
+import { BookOpen, Cable, ChevronRight, Palette, Puzzle, Search, SlidersHorizontal, TextQuote } from "lucide-react";
 import { ModelSettingsForm } from "./model-settings";
 import { PromptSettings } from "./generation-settings";
 import { VisualSettings } from "./visual-settings";
 import { LorebookEditor } from "./lorebooks";
+import { Extensions } from "./extensions";
 import { AdvancedControls } from "./advanced";
 import type { Advanced } from "../lib/tavern";
 
@@ -14,6 +15,7 @@ const sections = [
   { id: "visuals", label: "Visuals", icon: Palette },
   { id: "prompts", label: "Prompts", icon: TextQuote },
   { id: "lorebooks", label: "Lorebooks", icon: BookOpen },
+  { id: "extensions", label: "Extensions", icon: Puzzle },
   { id: "advanced", label: "Advanced", icon: SlidersHorizontal },
 ] as const;
 type Section = typeof sections[number]["id"];
@@ -37,6 +39,7 @@ const destinations: Destination[] = [
   { section: "prompts", label: "Context size", words: "history length tokens", target: "#contextSize" },
   { section: "prompts", label: "Sampling and penalties", words: "generation top k top p repetition frequency", target: "#topK" },
   { section: "lorebooks", label: "Lorebooks", words: "lore world info keywords entries matching import json", target: ".lore-library" },
+  { section: "extensions", label: "Extensions", words: "install plugins github zip scripts addons", target: ".extension-settings" },
   { section: "advanced", label: "Advanced mode", words: "switch enable", target: ".advanced-controls" },
   { section: "advanced", label: "Chat completion presets", words: "import json blocks prompt manager", target: '[data-option="presets"]' },
   { section: "advanced", label: "Regex scripts", words: "regular expression filter", target: '[data-option="regex"]' },
@@ -131,6 +134,7 @@ export function SettingsView({ advanced, onSaved, onDirty }: {
         </button>)}</nav>
     </aside>
     <div className="settings-content" ref={content}>
+      {active === "extensions" && <Extensions />}
       {active === "advanced" && <AdvancedControls config={advanced} />}
       {active === "model" && <ModelSettingsForm onSaved={onSaved} />}
       {(active === "lorebooks" || dirtyBook) && <div hidden={active !== "lorebooks"} className="book-host"><LorebookEditor onDirty={setDirtyBook} /></div>}

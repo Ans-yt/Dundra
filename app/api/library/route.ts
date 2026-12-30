@@ -1,9 +1,9 @@
 import { workspaceRequest } from "../../../lib/access";
 import { applyRules, withScopedRules } from "../../../lib/regex-server";
-import { recentSummaries, reviseSummary, beginMemorySummary, exportChatFile, importChatFile, originalFields, connectionAdvanced, chatModelConnection, character, changeChatOptions, chatPreferences, chooseChatPersona, chooseChatProfile, chooseChatThinking, conversation, deleteChat, deleteMessagesFrom, editChatMessage, forkChat, library, memoryStatus, persona, renameChat, saveCharacter, savePersona, selectChatVariant, setWorkspacePersona, startChat, workspacePersonaId } from "../../../lib/store";
+import { extensionList, prepareExtensions } from "../../../lib/extensions";
+import { database, runExtensionCommand, recentSummaries, reviseSummary, beginMemorySummary, exportChatFile, importChatFile, originalFields, connectionAdvanced, chatModelConnection, character, changeChatOptions, chatPreferences, chooseChatPersona, chooseChatProfile, chooseChatThinking, conversation, deleteChat, deleteMessagesFrom, editChatMessage, forkChat, library, memoryStatus, persona, renameChat, saveCharacter, savePersona, selectChatVariant, setWorkspacePersona, startChat, workspacePersonaId } from "../../../lib/store";
 import { failure, field, fields, RequestError } from "../../../lib/http";
 import { alternateGreetings, GREETING_LIMIT, TEXT_LIMIT } from "../../../lib/cards";
-import { chatMemoryLimit } from "../../../lib/chat-options";
 import { readChatOptions } from "../../../lib/chat-options-input";
 import { attachmentKinds, mediaRequestLimit, validMedia } from "../../../lib/attachment";
 import { readImage } from "../../../lib/media";
@@ -20,7 +20,7 @@ function positiveInteger(value: unknown) {
   return value;
 }
 
-function chatSession(id: string) {
+function chatSession(id: string, warning?: string) {
   const result = conversation(id);
   if (!result) throw new RequestError("Chat not found.", 404);
   const cfg = withScopedRules(connectionAdvanced(chatModelConnection(id).connection),originalFields(result.chat.character_id).regex_scripts);
@@ -28,7 +28,8 @@ function chatSession(id: string) {
     if(m.reasoning) m.reasoning=applyRules(cfg,m.reasoning,6,"display",result.messages.length-1-i,m.player?.name || result.chat.persona || "you",result.chat.character);
     m.displayContent = applyRules(cfg,m.content,m.role==="user"?1:2,"display",result.messages.length-1-i,m.player?.name || result.chat.persona || "you",result.chat.character);
   });
-  return { ...result, preferences: chatPreferences(id, result) };
+  return { ...result, preferences: chatPreferences(id, result), warning,
+    commands: extensionList(database()).filter(ext => ext.enabled).flatMap(ext => ext.commands) };
 }
 
 export async function GET(request: Request) {
@@ -56,7 +57,7 @@ export async function POST(request: Request) {
         return Response.json(changeChatOptions(id, readChatOptions(body), readImage(body.background),
           body.profileId === undefined ? undefined : body.profileId === null ? null : field(body, "profileId", 64) || null, body.rememberGeneration === true));
       case "revise-summary":
-        reviseSummary(id, positiveInteger(body.covered), field(body, "previous", chatMemoryLimit, true), field(body, "summary", chatMemoryLimit, true));
+        reviseSummary(id, positiveInteger(body.covered), field(body, "previous", null, true), field(body, "summary", null, true));
         return Response.json(chatPreferences(id));
       case "summarize-chat": {
         const job = beginMemorySummary(id, true);
@@ -66,7 +67,16 @@ export async function POST(request: Request) {
       case "chat-persona":
         chooseChatPersona(id, field(body, "personaId", 64) || null);
         return Response.json(chatSession(id));
+      case "extension-command": {
+        const match = /^\/([a-z][a-z0-9_-]*)(?:\s+(\d{1,8}))?$/.exec(field(body, "command", 128, true));
+        if (!match) throw new RequestError("Use a command followed by an optional message number.");
+        const hook = await prepareExtensions(database(), match[1]);
+        if (!hook) throw new RequestError("Enable this extension in Settings first.");
+        runExtensionCommand(id, hook, match[2] === undefined ? undefined : Number(match[2]));
+        return Response.json(chatSession(id));
+      }
       case "edit-message": {
+        const hook = await prepareExtensions(database());
         const content = body.content;
         if (typeof content !== "string" || content.length > 2_000_000) throw new RequestError("Enter a message under 2,000,000 characters.");
         const current = conversation(id);
@@ -85,8 +95,8 @@ export async function POST(request: Request) {
         if (!edited.trim() && !(media === undefined ? current?.messages[index]?.media : media)) {
           throw new RequestError("Add text or an attachment before saving.");
         }
-        editChatMessage(id, positiveInteger(body.messageId), edited, media);
-        return Response.json(chatSession(id));
+        const warning = editChatMessage(id, positiveInteger(body.messageId), edited, media, hook);
+        return Response.json(chatSession(id, warning));
       }
       case "delete-messages": {
         const revision = body.revision;
@@ -94,9 +104,10 @@ export async function POST(request: Request) {
         deleteMessagesFrom(id, positiveInteger(body.messageId), revision);
         return Response.json(chatSession(id));
       }
-      case "select-variant":
-        selectChatVariant(id, positiveInteger(body.messageId), positiveInteger(body.variant));
-        return Response.json(chatSession(id));
+      case "select-variant": {
+        const warning = selectChatVariant(id, positiveInteger(body.messageId), positiveInteger(body.variant), await prepareExtensions(database()));
+        return Response.json(chatSession(id, warning));
+      }
       case "fork-chat":
         return Response.json({ id: forkChat(id, positiveInteger(body.messageId)) });
       case "chat-profile": {
@@ -135,7 +146,7 @@ export async function POST(request: Request) {
       }
       case "save-persona":
         if (id && !persona(id)) throw new RequestError("Persona not found.", 404);
-        savePersona({ id: id || crypto.randomUUID(), name: field(body, "name", 80, true), description: field(body, "description", 4_000) }, readImage(body.portrait));
+        savePersona({ id: id || crypto.randomUUID(), name: field(body, "name", 80, true), description: field(body, "description", null) }, readImage(body.portrait));
         break;
       case "default-persona":
         setWorkspacePersona(field(body, "personaId", 64) || null);

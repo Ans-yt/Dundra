@@ -31,7 +31,6 @@ export const defaultChatView = {
 };
 export type ChatViewOptions = typeof defaultChatView;
 type ChatGeneration = Partial<Record<GenerationNumber, number>>;
-export const chatMemoryLimit = 16_000;
 export const actionPromptLimit = 4_000;
 type ActionPrompts = { impersonate: string; continue: string };
 export type ChatOptions = { autoMemory: AutoMemory; actionPrompts: ActionPrompts; generation: ChatGeneration; view: ChatViewOptions; formats: ThinkingFormats; memory: string; authorNote: string; noteDepth: number; bonus: ChatBonus };

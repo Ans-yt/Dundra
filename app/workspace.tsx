@@ -22,7 +22,7 @@ export function Mark({ id, name, cover = false, hasPortrait = false, src }: { id
 }
 
 function previewText(chat: Chat) {
-  return chat.preview?.replace(/<[^>]*>/g, " ")
+  return chat.preview?.split(/<internal_states\s*>/i, 1)[0].replace(/<[^>]*(?:>|$)/g, " ")
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/(?:\*{1,3}|~~|`+)(.+?)(?:\*{1,3}|~~|`+)/g, "$1")
     .replace(/\b_(.+?)_\b/g, "$1").replace(/\s+/g, " ").trim() || "Open conversation";
@@ -185,7 +185,7 @@ function InlinePersona({ item, disabled, save }: { item: Persona; disabled: bool
           <ImagePicker avatar label="Persona image" disabled={disabled} src={image === undefined && item.portrait ? mediaUrl("persona", item.id, item.portrait) : image} change={setImage} />
           <label>Name<input name="name" required maxLength={80} defaultValue={item.name} disabled={disabled} /></label>
         </div>
-        <label>Description<textarea name="description" rows={3} maxLength={4000} defaultValue={item.description} disabled={disabled} /></label>
+        <label>Description<textarea name="description" rows={3} defaultValue={item.description} disabled={disabled} /></label>
         <LoreLinks scope="persona" id={item.id} disabled={disabled} />
         <button className="primary" disabled={disabled}>Save persona</button>
       </form>

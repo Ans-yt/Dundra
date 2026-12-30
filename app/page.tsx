@@ -191,6 +191,7 @@ function Workspace() {
 
   function applySession(session: ChatSession) {
     setOpenChat(session);
+    if (session.warning) setError({ message: session.warning });
     setData(library => {
       const chats = library.chats.filter(chat => chat.id !== session.chat.id);
       return { ...library, chats: [session.chat, ...chats] };
@@ -258,6 +259,15 @@ function Workspace() {
   </PresetDialog>;
 
   async function reply(mode: ReplyMode, messageId?: number, media?: Media) {
+    if (mode === "send" && openChat && !pending && !abort.current && draft.trim().startsWith("/") &&
+        openChat.commands?.includes(draft.trim().split(/\s+/)[0].slice(1))) {
+      return action(async () => {
+        applySession(await read<ChatSession>(await post("/api/library", {
+          action: "extension-command", id: openChat.chat.id, command: draft.trim(),
+        })));
+        setDraft("");
+      });
+    }
     if (!openChat?.preferences.provider.model || pending || abort.current || (mode === "send" && !draft.trim() && !media)) return false;
     const id = openChat.chat.id;
     const submitted = mode === "send" ? draft : "";
@@ -312,6 +322,7 @@ function Workspace() {
             if (event.error) throw new DiagnosticError(event.error, event.details || event.error);
             if (event.done) {
               saved = true;
+              if (event.warning) setError({ message: event.warning });
               if (mode === "impersonate" && typeof event.draft === "string") setDraft(event.draft);
               if (event.automationIds?.length) window.dispatchEvent(new CustomEvent("dundra:lore-activated", { detail: { chat: id, ids: event.automationIds } }));
             }
@@ -455,7 +466,7 @@ function Workspace() {
               change={value => { setDirty(true); setPortraitChoice(value); }} />
             <label>Name<input name="name" required maxLength={80} defaultValue={editor.item?.name} autoFocus /></label>
           </div>
-          <label>Description<textarea name="description" maxLength={4000} rows={3} defaultValue={editor.item?.description} /></label>
+          <label>Description<textarea name="description" rows={3} defaultValue={editor.item?.description} /></label>
           <button className="primary" disabled={pending}>{pending ? "Saving…" : "Save persona"}</button>
         </form>}
       </Section>}

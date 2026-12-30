@@ -44,7 +44,7 @@ export async function POST(request: Request) {
     const personaId = field(body, "personaId", 64);
     const persona = personaId
       ? { id: personaId }
-      : { name: field(body, "personaName", 80, true), description: field(body, "personaDescription", 4_000), portrait: readImage(body.personaPortrait) };
+      : { name: field(body, "personaName", 80, true), description: field(body, "personaDescription", null), portrait: readImage(body.personaPortrait) };
     const name = field(body, "accountName", 80, body.password !== undefined);
     const account = name ? await makeWorkspacePassword(name, password(body.password, 12)) : undefined;
     completeWorkspaceSetup(persona, account);

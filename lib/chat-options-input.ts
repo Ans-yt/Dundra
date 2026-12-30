@@ -1,5 +1,5 @@
-import { chatColors, chatFonts, chatMemoryLimit, customThinkingTag, customThinkingTagLimit, defaultChatView, validGenerationNumber, type ChatColors, type ChatOptions } from "./chat-options";
-import { memoryLimits, memoryPromptLimit, type AutoMemory } from "./auto-memory";
+import { chatColors, chatFonts, customThinkingTag, customThinkingTagLimit, defaultChatView, validGenerationNumber, type ChatColors, type ChatOptions } from "./chat-options";
+import { memoryLimits, type AutoMemory } from "./auto-memory";
 import { actionPromptLimit } from "./chat-options";
 import { generationRanges, type GenerationNumber } from "./generation";
 import { field, RequestError } from "./http";
@@ -51,12 +51,12 @@ export function readChatOptions(body: Record<string, unknown>) {
     options.bonus = { continuePrefill, squashSystem, functionCalling, interleavedThinking, inlineMedia, mediaHistory, imageQuality, seed, messageLimit, streamingFps, examples, imageSwipe, smoothStreaming, streamFade, fixedAvatars,
       postProcessing: postProcessing as ChatBonus["postProcessing"], headers: customHeaders };
   }
-  if (body.authorNote !== undefined) options.authorNote = field(body, "authorNote", chatMemoryLimit);
+  if (body.authorNote !== undefined) options.authorNote = field(body, "authorNote", null);
   if (body.noteDepth !== undefined) {
     if (typeof body.noteDepth !== "number" || !Number.isInteger(body.noteDepth) || body.noteDepth < 0 || body.noteDepth > 100) throw new RequestError("Note depth must be between 0 and 100.");
     options.noteDepth = body.noteDepth;
   }
-  if (body.memory !== undefined) options.memory = field(body, "memory", chatMemoryLimit);
+  if (body.memory !== undefined) options.memory = field(body, "memory", null);
   if (body.generation !== undefined) {
     const numbers = record(body.generation);
     options.generation = {};
@@ -118,20 +118,21 @@ function readAutoMemory(value: Record<string, unknown>): AutoMemory {
   }
   const size = (key: keyof typeof memoryLimits) => {
     const number = value[key];
-    const { min, max } = memoryLimits[key];
-    if (typeof number !== "number" || !Number.isInteger(number) || number < min || number > max) {
+    const { min } = memoryLimits[key];
+    if (typeof number !== "number" || !Number.isSafeInteger(number) || number < min || (key === "every" && number > memoryLimits.every.max)) {
       throw new RequestError("Review the message interval and token limits.");
     }
     return number;
   };
   const templates = value.templates.map(raw => {
     const template = record(raw);
-    return { id: field(template, "id", 64, true), name: field(template, "name", 80, true), prompt: field(template, "prompt", memoryPromptLimit, true) };
+    return { id: field(template, "id", 64, true), name: field(template, "name", 80, true), prompt: field(template, "prompt", null, true) };
   });
   const templateId = field(value, "templateId", 64, true);
   const input = size("input"), previous = size("previous"), output = size("output"), suggested = size("suggested");
   if (!templates.some(template => template.id === templateId) || new Set(templates.map(template => template.id)).size !== templates.length ||
-    suggested > output) throw new RequestError("Choose a valid summary prompt and keep the suggested output within the output limit.");
+    (value.customLimits !== false && suggested > output)) throw new RequestError("Choose a valid summary prompt and keep the suggested output within the output limit.");
   return { enabled: value.enabled, book: value.book, every: size("every"), profileId: field(value, "profileId", 64),
+    customLimits: typeof value.customLimits === "boolean" ? value.customLimits : undefined,
     model: field(value, "model", 200), templateId, templates, input, previous, output, suggested };
 }

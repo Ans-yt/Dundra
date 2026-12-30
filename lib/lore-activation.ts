@@ -10,13 +10,38 @@ export type LoreContext = {
 };
 
 const testPattern = new Script("new RegExp(pattern, flags).test(text)");
-const word = /[\p{L}\p{N}_]/u;
+const endsInWord = /[\p{L}\p{M}\p{N}_]$/u;
+const startsWithWord = /^[\p{L}\p{M}\p{N}_]/u;
+const stretchedLetters = /(\p{L})\1{2,}/u;
 
-function contains(text: string, needle: string, whole: boolean) {
-  if (!needle) return false;
-  if (!whole) return text.includes(needle);
-  for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + 1)) {
-    if (!word.test(text[at - 1] ?? "") && !word.test(text[at + needle.length] ?? "")) return true;
+// Consume extra copies only in runs of three or more letters. Ordinary doubles
+// distinguish words like "god" and "good". Never drop a letter required by the key.
+function stretchedEnd(text: string, start: number, key: string) {
+  let pos = start;
+  for (let i = 0; i < key.length;) {
+    const letter = String.fromCodePoint(key.codePointAt(i)!);
+    const first = pos;
+    do {
+      if (!text.startsWith(letter, pos)) return -1;
+      pos += letter.length;
+      i += letter.length;
+    } while (key.startsWith(letter, i));
+    if (text.startsWith(letter, pos) && /\p{L}/u.test(letter)) {
+      while (text.startsWith(letter, pos)) pos += letter.length;
+      if (pos - first < 3 * letter.length) return -1;
+    }
+  }
+  return pos;
+}
+
+function contains(text: string, key: string, partial: boolean, stretched: boolean) {
+  if (!key) return false;
+  if (partial && text.includes(key)) return true;
+  const prefix = stretched ? key[0] : key;
+  for (let at = text.indexOf(prefix); at >= 0; at = text.indexOf(prefix, at + 1)) {
+    if (endsInWord.test(text.slice(Math.max(0, at - 2), at))) continue;
+    const end = stretched ? stretchedEnd(text, at, key) : at + key.length;
+    if (end >= 0 && !startsWithWord.test(text.slice(end, end + 2))) return true;
   }
   return false;
 }
@@ -78,7 +103,7 @@ export function activeLore(books: Source[], history: { content: string }[], cont
   const maxRound = Math.min(100, candidates.length + candidates.reduce((max, {entry}) => Math.max(max, Number(entry.delayUntilRecursion || 0)), 0));
   for (let round = 0; round <= maxRound; round++) {
     const ready = [];
-    const textByDepth = new Map<number, { original: string; folded: string }>();
+    const textByDepth = new Map<number, { original: string; folded: string; stretched: boolean }>();
     for (const candidate of candidates) {
       const { entry, key, depth, sticky, cooling, groups } = candidate;
       if (used.has(key) || (round && !books[candidate.bookIndex].recursive_scanning)) continue;
@@ -96,13 +121,14 @@ export function activeLore(books: Source[], history: { content: string }[], cont
       let scan = textByDepth.get(depth);
       if (!scan) {
         const original = scans.get(depth)! + (round ? "\n" + recursed : "");
-        scan = { original, folded: original.toLowerCase() };
+        const folded = original.toLowerCase();
+        scan = { original, folded, stretched: stretchedLetters.test(folded) };
         textByDepth.set(depth, scan);
       }
       const text = entry.case_sensitive ? scan.original : scan.folded;
       const matches = (needle: string) => {
         const slash = needle.lastIndexOf("/");
-        if (!needle.startsWith("/") || slash < 1) return contains(text, entry.case_sensitive ? needle : needle.toLowerCase(), !!entry.match_whole_words);
+        if (!needle.startsWith("/") || slash < 1) return contains(text, entry.case_sensitive ? needle : needle.toLowerCase(), !!entry.allow_partial_words, scan.stretched);
         const started = performance.now();
         if (regexTime > 250) throw new RequestError("Lorebook keyword matching exceeded the time limit. Simplify the patterns.");
         try { return Boolean(testPattern.runInNewContext({ pattern: needle.slice(1, slash), flags: needle.slice(slash + 1), text: scan.original }, { timeout: 50 })); }

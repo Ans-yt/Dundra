@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { AppAlert } from "./alerts";
 import type { Problem } from "../lib/diagnostics";
-import { ArrowLeft, ArrowUp, Cpu, Settings2, Square } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, Cpu, Settings2, Square } from "lucide-react";
 import type { ChatSession, Persona } from "../lib/types";
 import { chatHistoryText, expandNames } from "../lib/chat-text";
 import { RememberMessage, LoreLinks } from "./lorebooks";
@@ -81,7 +81,7 @@ export function ChatWorkspace({ session, advanced, personas, draft, mediaDrafts,
   const countTokens = useTokenCounter();
   const formats = preferences.options.formats;
   const [rename, setRename] = useState<string | null>(null);
-  const [awayFromEnd, setAwayFromEnd] = useState(false);
+  const [jumpState, setJumpState] = useState<"hidden" | "visible" | "idle">("hidden");
   const [showTokens, setShowTokens] = useState(false);
   const historyTokens = useMemo(() => countTokens
     ? messages.reduce((total, message) => total + countTokens(chatHistoryText(message, formats, chat.character, chat.persona || "you")), 0) : null,
@@ -101,7 +101,8 @@ export function ChatWorkspace({ session, advanced, personas, draft, mediaDrafts,
   const attachment = useChatAttachment(allowed, locked, undefined, { key: chat.id, values: mediaDrafts });
   const promptDraft = useMemo(() => planContext(draft), [draft]);
   const incompletePlan = useMemo(() => hasUnclosedPlan(draft), [draft]);
-  const canSend = Boolean(!incompletePlan && promptDraft.trim().length <= 8000 && provider.model && !locked && !attachment.reading && (draft.trim() || (bonus.inlineMedia && attachment.urls)));
+  const localCommand = session.commands?.includes(draft.trim().split(/\s+/)[0].slice(1)) && draft.trim().startsWith("/");
+  const canSend = Boolean(!incompletePlan && promptDraft.trim().length <= 8000 && (localCommand ? !attachment.urls : provider.model) && !locked && !attachment.reading && (draft.trim() || (bonus.inlineMedia && attachment.urls)));
   async function send() {
     if (canSend && await onReply("send", undefined, attachment.urls)) attachment.reset();
   }
@@ -188,12 +189,39 @@ export function ChatWorkspace({ session, advanced, personas, draft, mediaDrafts,
   useEffect(() => {
     const pane = transcript.current;
     if (!pane) return;
+    let timer: ReturnType<typeof setTimeout>;
+    let shown = false;
+    function updateJump(remaining: number, scrolled = false) {
+      if (!scrolled && shown === (remaining > 180)) return;
+      shown = remaining > 180;
+      clearTimeout(timer);
+      if (!shown) {
+        setJumpState("hidden");
+        return;
+      }
+      setJumpState("visible");
+      timer = setTimeout(() => setJumpState("idle"), 3000);
+    }
+    const distance = () => pane.scrollHeight - pane.scrollTop - pane.clientHeight;
+    const onScroll = () => {
+      const remaining = distance();
+      follow.current = remaining < 64;
+      updateJump(remaining, true);
+    };
     const observer = new ResizeObserver(() => {
       if (follow.current && view.autoscroll) pane.scrollTop = pane.scrollHeight;
+      // Streaming text changes the document height without any user interaction.
+      updateJump(distance());
     });
+    updateJump(distance());
+    pane.addEventListener("scroll", onScroll, { passive: true });
     observer.observe(pane);
     if (pane.firstElementChild) observer.observe(pane.firstElementChild);
-    return () => observer.disconnect();
+    return () => {
+      clearTimeout(timer);
+      observer.disconnect();
+      pane.removeEventListener("scroll", onScroll);
+    };
   }, [view.autoscroll]);
 
   useEffect(() => {
@@ -246,13 +274,7 @@ export function ChatWorkspace({ session, advanced, personas, draft, mediaDrafts,
       </div>
     </header>
 
-    <div className="chat-reading-pane" role="region" aria-label="Conversation" tabIndex={0} ref={transcript}
-      onScroll={(event) => {
-        const pane = event.currentTarget;
-        const remaining = pane.scrollHeight - pane.scrollTop - pane.clientHeight;
-        follow.current = remaining < 64;
-        setAwayFromEnd(remaining > 180);
-      }}>
+    <div className="chat-reading-pane" role="region" aria-label="Conversation" tabIndex={0} ref={transcript}>
       <div className="chat-transcript">
         {!messages.length && !preview && <p className="chat-empty">Write a message to start the conversation.</p>}
         {firstShown > 0 && <button type="button" className="secondary chat-load-earlier" disabled={locked} onClick={() => {
@@ -290,10 +312,10 @@ export function ChatWorkspace({ session, advanced, personas, draft, mediaDrafts,
     <div className="chat-dock">
       {error && !panelOpen && <AppAlert {...error} dismiss={onDismissError} />}
       <div className="chat-dock-meta">
-        {awayFromEnd && <button className="quiet jump-latest" type="button" onClick={() => {
+        {jumpState !== "hidden" && <button className="quiet jump-latest" data-idle={jumpState === "idle" || undefined} type="button" onClick={() => {
           const pane = transcript.current;
           if (pane) { follow.current = true; pane.scrollTop = pane.scrollHeight; }
-        }}>Jump to latest</button>}
+        }}><ArrowDown size={15} aria-hidden="true" />Jump to latest</button>}
         {!provider.model && <button className="chat-model-hint" type="button" onClick={() => {
           if (menu.current) menu.current.open = true;
         }}>Set up a model to chat</button>}
@@ -303,6 +325,7 @@ export function ChatWorkspace({ session, advanced, personas, draft, mediaDrafts,
         {preview?.mode !== "send" && attachment.preview}
         {preview?.mode !== "send" && attachment.urls && !bonus.inlineMedia &&
           <small className="local-media-hint">Only you can see these files. Turn on “Send inline media” in Bonus to share them with the model.</small>}
+        {localCommand && <small className="local-media-hint">Local extension command · Optional message index starts at 0</small>}
         <PlanControl text={draft} change={onDraft} disabled={locked} limit={planSourceLimit}/>
         {promptDraft.trim().length > 8000 && <small role="alert" className="local-media-hint">Add a caption or shorten the message. The model can receive 8,000 characters per message.</small>}
         <textarea onPaste={attachment.paste} ref={input} aria-label="Your message" placeholder="Enter to send · Shift+Enter for a new line" rows={1} maxLength={planSourceLimit}

@@ -5,7 +5,7 @@ import type { Problem } from "../lib/diagnostics";
 import { useState, type FormEvent } from "react";
 import { SummaryStatus } from "./summary-status";
 import { Plus, RotateCcw, Trash2 } from "lucide-react";
-import { defaultAutoMemory, type Summarize, memoryLimits, memoryPromptLimit, type AutoMemory } from "../lib/auto-memory";
+import { defaultAutoMemory, type Summarize, memoryLimits, usesMemoryLimits, type AutoMemory } from "../lib/auto-memory";
 import type { ChatPreferences } from "../lib/types";
 import { PresetDialog } from "./preset-dialog";
 import { SettingHelp, SettingsSwitch } from "./setting-help";
@@ -22,6 +22,7 @@ export function AdvancedMemory({ chatId, preferences, locked, error, close, save
   save: (value: AutoMemory) => Promise<boolean>; summarize: Summarize; openBook: (id: string) => void;
 }) {
   const [draft, setDraft] = useState(preferences.options.autoMemory);
+  const limited = usesMemoryLimits(draft);
   const changed = JSON.stringify(draft) !== JSON.stringify(preferences.options.autoMemory);
   const [saveError, setSaveError] = useState("");
   const template = draft.templates.find(item => item.id === draft.templateId)!;
@@ -31,7 +32,7 @@ export function AdvancedMemory({ chatId, preferences, locked, error, close, save
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (draft.suggested > draft.output) {
+    if (limited && draft.suggested > draft.output) {
       setSaveError("Suggested output must be within the max output limit.");
       return;
     }
@@ -83,18 +84,20 @@ export function AdvancedMemory({ chatId, preferences, locked, error, close, save
             <label>Template name<input required maxLength={80} value={template.name} disabled={locked} onChange={event =>
               change({ templates: draft.templates.map(item => item.id === template.id ? { ...item, name: event.target.value } : item) })} /></label>
           </div>
-          <label>Instructions<textarea required rows={4} maxLength={memoryPromptLimit} value={template.prompt} disabled={locked} onChange={event =>
+          <label>Instructions<textarea required rows={4} value={template.prompt} disabled={locked} onChange={event =>
             change({ templates: draft.templates.map(item => item.id === template.id ? { ...item, prompt: event.target.value } : item) })} /></label>
         </section>
         <section className="memory-settings-section">
-          <h3>Token limits</h3>
-          <div className="chat-number-grid">
+          <SettingsSwitch label="Custom token limits" checked={limited} disabled={locked}
+            onChange={customLimits => change({ customLimits })}
+            help="Off uses the available context and lets the model decide the summary length." />
+          {limited && <div className="chat-number-grid">
             {tokenFields.map(({ key, label, help }) => <div className="memory-number" key={key}>
               <div><label htmlFor={"memory-" + key}>{label}</label><SettingHelp label={label}>{help}</SettingHelp></div>
               <input id={"memory-" + key} type="number" required {...memoryLimits[key]} value={Number.isFinite(draft[key]) ? draft[key] : ""}
                 disabled={locked} onChange={event => change({ [key]: event.target.valueAsNumber })} />
             </div>)}
-          </div>
+          </div>}
         </section>
         <section className="memory-settings-section">
           <SettingsSwitch label="Lorebook memory" checked={draft.book} disabled={locked} onChange={book => change({ book })}

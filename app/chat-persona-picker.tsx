@@ -130,7 +130,7 @@ function PersonaEditor({ persona, countTokens, locked, onBack, onSave }: {
       <div className="chat-settings-section-title"><label htmlFor="chat-persona-description">Description</label>
         <TokenCount value={countTokens ? countTokens(personaText(clean)) : null} label="Persona" />
       </div>
-      <textarea id="chat-persona-description" value={description} maxLength={4000} rows={4} disabled={locked} onChange={(event) => setDescription(event.target.value)} />
+      <textarea id="chat-persona-description" value={description} rows={4} disabled={locked} onChange={(event) => setDescription(event.target.value)} />
     </div>
     <div className="chat-persona-editor-actions">
       <button type="button" className="quiet" disabled={locked} onClick={onBack}>Cancel</button>

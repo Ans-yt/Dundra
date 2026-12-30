@@ -14,6 +14,7 @@ export type LoreEntry = {
   enabled: boolean;
   constant: boolean;
   match_whole_words?: boolean;
+  allow_partial_words?: boolean;
   selective: boolean;
   selectiveLogic?: number;
   case_sensitive: boolean;
@@ -68,7 +69,7 @@ export type LoreResult = { matches: LoreMatch[]; tokens: number; images: number 
 
 export function blankLoreEntry(): LoreEntry {
   return { id: crypto.randomUUID(), name: "", keys: [], secondary_keys: [], content: "", enabled: true, constant: false,
-    selective: false, case_sensitive: false, position: "before_char", insertion_order: 100 };
+    selective: false, case_sensitive: false, match_whole_words: true, position: "before_char", insertion_order: 100 };
 }
 
 function readLoreImages(value: unknown): string[] | undefined {
@@ -136,12 +137,14 @@ export function readLorebook(input: unknown, fallbackName = "Untitled lorebook")
         characterTags: list(entry.characterTags ?? entry.character_tags ?? filter.tags),
         excludeCharacters: (entry.excludeCharacters ?? filter.isExclude) === true,
         triggers: list(entry.triggers ?? ext.triggers),
-        content: string(entry.content, 20_000),
+        content: string(entry.content, id.startsWith("memory-through-") ? lorebookFileLimit : 20_000),
         images: typeof book.image_attachments === "boolean" ? readLoreImages(entry.images) : undefined,
         enabled: entry.enabled !== false && entry.disable !== true,
         constant: entry.constant === true, selective: entry.selective === true,
         ...((entry.selectiveLogic ?? ext.selective_logic) != null && { selectiveLogic: integer(entry.selectiveLogic ?? ext.selective_logic, 0, 0, 3) }),
-        match_whole_words: (entry.match_whole_words ?? entry.matchWholeWords ?? ext.match_whole_words) === true,
+        // Older exports wrote match_whole_words: false even when the user never chose it.
+        match_whole_words: entry.allow_partial_words !== true,
+        allow_partial_words: entry.allow_partial_words === true,
         case_sensitive: (entry.case_sensitive ?? entry.caseSensitive ?? ext.case_sensitive) === true,
         ...(role != null && { role: role === 1 || role === "user" ? "user" as const : role === 2 || role === "assistant" ? "assistant" as const : "system" as const }),
         depth: integer(entry.depth ?? ext.depth, 4, 0, 100),

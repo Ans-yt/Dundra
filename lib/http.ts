@@ -19,11 +19,11 @@ export async function fields(request: Request, limit = 150_000): Promise<Record<
   return body;
 }
 
-export function field(body: Record<string, unknown>, key: string, limit: number, required = false) {
+export function field(body: Record<string, unknown>, key: string, limit: number | null, required = false) {
   const value = body[key];
   if (value === undefined && !required) return "";
-  if (typeof value !== "string" || value.length > limit || (required && !value.trim())) {
-    throw new RequestError("Invalid " + key + ". Maximum length: " + limit + " characters.");
+  if (typeof value !== "string" || (limit !== null && value.length > limit) || (required && !value.trim())) {
+    throw new RequestError("Invalid " + key + "." + (limit === null ? "" : " Maximum length: " + limit + " characters."));
   }
   return value.trim();
 }

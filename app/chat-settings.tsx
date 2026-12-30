@@ -4,7 +4,7 @@ import { AppAlert } from "./alerts";
 import type { Problem } from "../lib/diagnostics";
 import { useRef, useState, type CSSProperties, type FormEvent, type PointerEvent } from "react";
 import { ArrowLeft, BookOpen, Check, ChevronDown, Grip, Palette, Plus, Settings2, SlidersHorizontal, Wrench, X } from "lucide-react";
-import { chatColors, chatFonts, chatMemoryLimit, customThinkingTag, customThinkingTagLimit, defaultChatText, thinkingFormats, type ChatOptions, type ChatViewOptions } from "../lib/chat-options";
+import { chatColors, chatFonts, customThinkingTag, customThinkingTagLimit, defaultChatText, thinkingFormats, type ChatOptions, type ChatViewOptions } from "../lib/chat-options";
 import { generationFields } from "./generation-settings";
 import { SettingHelp } from "./setting-help";
 import { generationRanges, type GenerationNumber } from "../lib/generation";
@@ -325,9 +325,9 @@ export function ChatSettings({ preferences, advanced, chatId, locked, error, onC
         <TokenCount value={countTokens ? countTokens(memory.trim()) : null} label="Summary" />
       </div>
       <p id="chat-memory-help">Keep important facts in every reply. Automatic summaries won’t overwrite these notes.</p>
-      <textarea id="chat-memory" aria-describedby="chat-memory-help" placeholder="What has happened so far?" rows={5} value={memory} maxLength={chatMemoryLimit}
+      <textarea id="chat-memory" aria-describedby="chat-memory-help" placeholder="What has happened so far?" rows={5} value={memory}
         disabled={locked} onChange={(event) => { setMemory(event.target.value); setSaved(false); }} />
-      <label>Author’s note<textarea rows={3} maxLength={chatMemoryLimit} value={authorNote} disabled={locked} onChange={event => { setAuthorNote(event.target.value); setSaved(false); }} /></label>
+      <label>Author’s note<textarea rows={3} value={authorNote} disabled={locked} onChange={event => { setAuthorNote(event.target.value); setSaved(false); }} /></label>
       <label>Insertion depth<input type="number" min={0} max={100} required value={noteDepth} onChange={event => { setNoteDepth(event.target.valueAsNumber); setSaved(false); }} /><small>0 places the note after the latest message.</small></label>
     </section>}
     {tab === "Bonus" && <ChatBonusSettings bonus={bonus} endpoint={profiles.find(profile => profile.id === preferences.provider.id)?.endpoint}

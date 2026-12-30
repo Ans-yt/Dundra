@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import { BookOpen, History, RefreshCw } from "lucide-react";
-import { chatMemoryLimit } from "../lib/chat-options";
 import type { SummaryCheckpoint, Summarize } from "../lib/auto-memory";
 import type { ChatPreferences } from "../lib/types";
 import { networkProblem, type Problem } from "../lib/diagnostics";
@@ -74,7 +73,7 @@ function SummaryHistory({ chatId, preferences, error, locked, summarize, close }
       {index > 0 && <><p>{history[index].summary}</p>
         <button type="button" className="secondary" onClick={() => { setDraft(history[index].summary); setIndex(0); }}>Use as draft</button></>}
       {!index && <label>Current summary
-        <textarea rows={9} maxLength={chatMemoryLimit} value={draft} onChange={e => setDraft(e.target.value)} />
+        <textarea rows={9} value={draft} onChange={e => setDraft(e.target.value)} />
         <small>Changes apply to future replies and summaries. Your messages and lorebook entries stay as written.</small>
       </label>}
       {(problem || error) && <AppAlert {...(problem || error)!} />}

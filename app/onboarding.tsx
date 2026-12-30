@@ -180,7 +180,7 @@ function Walkthrough({ personas, busy, error, submit }: AccessActions & { person
                   onChange={event => setPersonaName(event.target.value)} placeholder="e.g. Rowan" /></label>
               </div>
               <label><span>Description <span className="welcome-optional">(optional)</span></span>
-                <textarea rows={3} maxLength={4000} value={personaDescription} placeholder="What should the character know about you?"
+                <textarea rows={3} value={personaDescription} placeholder="What should the character know about you?"
                   onChange={event => setPersonaDescription(event.target.value)} /></label>
             </>}
           </div>

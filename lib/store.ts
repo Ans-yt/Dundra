@@ -20,9 +20,11 @@ import type { MemoryStatus } from "./auto-memory";
 import { asFiles, fileSize, fileType, type Media } from "./attachment";
 import { noThinking } from "./thinking";
 
+import type { ExtensionHook } from "./extensions";
+
 const processCache = globalThis as typeof globalThis & { dundraDb?: DatabaseSync };
 
-function database() {
+export function database() {
   if (processCache.dundraDb) return processCache.dundraDb;
   // The local library is runtime data, never an asset to trace into a build.
   const data = resolve(/* turbopackIgnore: true */ process.env.DUNDRA_DATA_DIR || process.env.NITANOR_DATA_DIR || "data");
@@ -141,6 +143,15 @@ function database() {
       WHERE c.summary <> '';
     CREATE TRIGGER IF NOT EXISTS delete_chat_memory_book AFTER DELETE ON chat_memory
       WHEN OLD.book_id IS NOT NULL BEGIN DELETE FROM lorebooks WHERE id = OLD.book_id; END;
+    CREATE TABLE IF NOT EXISTS extensions (
+      id TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL, version TEXT NOT NULL, source TEXT NOT NULL,
+      commands TEXT NOT NULL, bundle TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS extension_data (
+      extension_id TEXT NOT NULL REFERENCES extensions(id) ON DELETE CASCADE,
+      message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+      ordinal INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(extension_id,message_id,ordinal)
+    );
     CREATE TABLE IF NOT EXISTS message_variants (
       message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
       ordinal INTEGER NOT NULL, content TEXT NOT NULL, reasoning TEXT NOT NULL, edited INTEGER NOT NULL, active INTEGER NOT NULL,
@@ -253,6 +264,7 @@ export function lorebookList(owner = "") {
 function hydrateLorebook(row: Record<string, SQLOutputValue>): Lorebook {
   const entries: LoreEntry[] = JSON.parse(String(row.entries));
   for (const entry of entries) {
+    entry.match_whole_words = !entry.allow_partial_words;
     // Older versions stored both tag types together. Preserve explicit name/exclusion filters.
     if (!entry.characterTags && (entry.characters?.length || entry.excludeCharacters)) {
       entry.characterTags = entry.tags;
@@ -1052,8 +1064,23 @@ function ensureMessageVariant(db: DatabaseSync, id: number, content: string) {
   db.prepare("INSERT OR IGNORE INTO message_variants VALUES (?, 1, ?, '', 0, 1)").run(id, content);
 }
 
-export function editChatMessage(chat: string, id: number, content: string, media?: Media | null) {
-  transaction((db) => {
+export function runExtensionCommand(chat: string, hook: ExtensionHook, index?: number) {
+  transaction(db => {
+    const target = index === undefined
+      ? db.prepare("SELECT id,role FROM messages WHERE chat_id=? AND role='assistant' ORDER BY id DESC LIMIT 1").get(chat)
+      : db.prepare("SELECT id,role FROM messages WHERE chat_id=? ORDER BY id LIMIT 1 OFFSET ?").get(chat, index);
+    if (!target || target.role !== "assistant") throw new RequestError("Choose an assistant message by its zero-based index.");
+    const id = Number(target.id);
+    const original = getMessage(db, chat, id);
+    hook(chat, id);
+    if (getMessage(db, chat, id) === original) throw new RequestError("No matching change for this message.");
+    invalidateMemoriesFrom(db, chat, id);
+    touchConversation(db, chat);
+  });
+}
+
+export function editChatMessage(chat: string, id: number, content: string, media?: Media | null, hook?: ExtensionHook) {
+  return transaction((db) => {
     const previous = getMessage(db, chat, id);
     if (previous === content && media === undefined) return;
     ensureMessageVariant(db, id, previous);
@@ -1065,11 +1092,12 @@ export function editChatMessage(chat: string, id: number, content: string, media
     db.prepare("UPDATE message_variants SET content = ?, edited = 1 WHERE message_id = ? AND active = 1").run(content, id);
     invalidateMemoriesFrom(db, chat, id);
     touchConversation(db, chat);
+    return hook?.(chat, id, "MESSAGE_EDITED");
   });
 }
 
-export function selectChatVariant(chat: string, id: number, variant: number) {
-  transaction((db) => {
+export function selectChatVariant(chat: string, id: number, variant: number, hook?: ExtensionHook) {
+  return transaction((db) => {
     getMessage(db, chat, id);
     const opening = db.prepare("SELECT 1 FROM message_openings WHERE message_id = ?").get(id);
     const slot = opening ? db.prepare("SELECT variant_ordinal FROM message_openings WHERE message_id = ? AND position = ?").get(id, variant) : undefined;
@@ -1083,6 +1111,7 @@ export function selectChatVariant(chat: string, id: number, variant: number) {
     updateMessageContent(db, id, String(picked.content));
     invalidateMemoriesFrom(db, chat, id);
     touchConversation(db, chat);
+    return hook?.(chat, id, "MESSAGE_SWIPED");
   });
 }
 
@@ -1114,6 +1143,7 @@ export function forkChat(id: string, through: number) {
       ids.set(message.id, Number(copy.lastInsertRowid));
       copyCheckpoint.run(copy.lastInsertRowid, message.id);
       copyVariants.run(copy.lastInsertRowid, message.id);
+      db.prepare("INSERT INTO extension_data SELECT extension_id,?,ordinal,data FROM extension_data WHERE message_id=?").run(copy.lastInsertRowid, message.id);
       db.prepare("INSERT INTO alternate_media SELECT ?, ordinal, url FROM alternate_media WHERE message_id=?").run(copy.lastInsertRowid, message.id);
       db.prepare("INSERT INTO reply_thinking_times SELECT ?, ordinal, elapsed_ms FROM reply_thinking_times WHERE message_id = ?").run(copy.lastInsertRowid, message.id);
       db.prepare("INSERT INTO message_openings SELECT ?, position, variant_ordinal FROM message_openings WHERE message_id = ?").run(copy.lastInsertRowid, message.id);
@@ -1144,7 +1174,7 @@ export function forkChat(id: string, through: number) {
 
 export type ReplyAction = { mode: "send"; input: string; media?: Media } | { mode: "continue" | "alternate"; messageId: number };
 
-export function finishReply(id: string, revision: number, action: ReplyAction, reply: string, reasoning: string, loreStarts: Record<string, number> = {}, thinkingMs?: number) {
+export function finishReply(id: string, revision: number, action: ReplyAction, reply: string, reasoning: string, loreStarts: Record<string, number> = {}, thinkingMs?: number, hook?: ExtensionHook) {
   return transaction((db) => {
     if (!db.prepare("SELECT 1 FROM chats WHERE id = ?").get(id)
       || Number(db.prepare("SELECT revision FROM chat_options WHERE chat_id = ?").get(id)?.revision ?? 0) !== revision) return false;
@@ -1179,7 +1209,7 @@ export function finishReply(id: string, revision: number, action: ReplyAction, r
         ON CONFLICT(message_id, ordinal) DO UPDATE SET starts=json_patch(starts, excluded.starts)`).run(messageId, messageId, JSON.stringify(loreStarts));
     }
     touchConversation(db, id);
-    return true;
+    return { warning: hook?.(id, messageId, "MESSAGE_RECEIVED") };
   });
 }
 
