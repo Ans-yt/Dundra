@@ -50,23 +50,54 @@ function markInlineColors() {
 }
 
 function markDialogue() {
-  return (tree: Root) => {
+  return (tree: Root, file: { value: unknown }) => {
+    const source = String(file.value);
     function visit(parent: Root | Element) {
-      if (parent.type === "element" && (["code", "pre", "a"].includes(parent.tagName) || parent.properties.dataTextColor)) return;
-      const children: Root["children"] = parent.children;
-      for (let index = 0; index < children.length; index++) {
-        const node = children[index];
-        if (node.type === "element") visit(node);
-        if (node.type !== "text") continue;
-        const parts = node.value.split(/(“[^”\n]+”|"[^"\n]+")/g);
-        if (parts.length < 2) continue;
-        const replacements = parts.map((value, partIndex): Text | Element => {
-          const text: Text = { type: "text", value };
-          return partIndex % 2 ? { type: "element", tagName: "span", properties: { className: ["chat-dialogue"] }, children: [text] } : text;
-        });
-        children.splice(index, 1, ...replacements);
-        index += replacements.length - 1;
+      if (parent.type === "element") {
+        if (["pre", "a"].includes(parent.tagName) || parent.properties.dataTextColor) return;
+        if (parent.tagName === "code") {
+          // Only style paired emphasis in Markdown spans. Never parse markup as HTML.
+          const child = parent.children[0];
+          const start = parent.position?.start.offset;
+          if (start === undefined || source[start] !== "`" || child?.type !== "text" || parent.children.length !== 1) return;
+          const pieces = child.value.split(/((?<![\w*\\])(?:\*\*[^*\s](?:[^*\n]*?[^*\s])?\*\*|\*[^*\s](?:[^*\n]*?[^*\s])?\*)(?![\w*]))/g);
+          if (pieces.length > 1) parent.children = pieces.map((value, i): Text | Element => {
+            if (!(i % 2)) return { type: "text", value };
+            const n = value.startsWith("**") ? 2 : 1;
+            return { type: "element", tagName: n === 2 ? "strong" : "em", properties: {},
+              children: [{ type: "text", value: value.slice(n, -n) }] };
+          });
+          return;
+        }
       }
+      const out: Element["children"] = [];
+      let start = -1;
+      let closing = "";
+      for (const node of parent.children) {
+        if (node.type === "doctype") continue;
+        if (node.type !== "text") {
+          if (node.type === "element") {
+            visit(node);
+            if (!["em", "strong", "del", "code", "a", "span"].includes(node.tagName)) start = -1;
+          }
+          out.push(node);
+          continue;
+        }
+        for (const part of node.value.split(/(["“”\n])/)) {
+          if (!part) continue;
+          out.push({ type: "text", value: part });
+          if (part === "\n") start = -1;
+          else if (start >= 0 && part === closing) {
+            const children = out.splice(start);
+            out.push({ type: "element", tagName: "span", properties: { className: ["chat-dialogue"] }, children });
+            start = -1;
+          } else if (start < 0 && (part === '"' || part === "“")) {
+            start = out.length - 1;
+            closing = part === '"' ? '"' : "”";
+          }
+        }
+      }
+      parent.children = out;
     }
     visit(tree);
   };

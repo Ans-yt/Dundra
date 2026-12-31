@@ -50,7 +50,7 @@ export type ChatPreferences = {
   thinkingLevel: string;
   options: ChatOptions;
   generationDefaults: Record<GenerationNumber, number>;
-  tokens: { instructions: number; prompt: number; memory: number; persona: number; ordered: boolean; includesHistory: boolean };
+  tokens: { total: number | null; history: number };
   background: string | null;
 };
 export type ChatSession = Conversation & { preferences: ChatPreferences; commands?: string[]; warning?: string };

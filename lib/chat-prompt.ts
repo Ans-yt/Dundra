@@ -33,13 +33,13 @@ export function buildPrompt(system: string, history: Message[], input: string | 
       break;
     }
     const { role, content, media } = history[index];
-    retained.push({ role, content, ...(media && {media}) });
+    retained.push({ history: true, role, content, ...(media && {media}) });
     remaining -= tokens;
   }
   if (examples?.behavior === "normal" && remaining >= cost({ ...messages[0], content: instructionWithExamples }) - cost(messages[0])) {
     messages[0].content = instructionWithExamples;
   }
-  messages.push(...retained.reverse(), { role: last.role, content: last.content, ...("media" in last && last.media ? {media:last.media} : {}) });
+  messages.push(...retained.reverse(), { history: true, role: last.role, content: last.content, ...("media" in last && last.media ? {media:last.media} : {}) });
   if (settings.prefill) messages.push({ role: "assistant", content: settings.prefill });
   return messages;
 }

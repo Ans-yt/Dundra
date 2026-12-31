@@ -271,7 +271,7 @@ function Workspace() {
     if (!openChat?.preferences.provider.model || pending || abort.current || (mode === "send" && !draft.trim() && !media)) return false;
     const id = openChat.chat.id;
     const submitted = mode === "send" ? draft : "";
-    const initialPreview = { baseCount: openChat.messages.length, phase: "waiting" as const, mode, input: submitted.trim(), messageId, media };
+    const initialPreview: Omit<ReplyPreview, "text" | "reasoning"> = { baseCount: openChat.messages.length, phase: "waiting" as const, mode, input: submitted.trim(), messageId, media };
     const controller = new AbortController();
     abort.current = controller;
     if (mode === "send") setDraft("");
@@ -320,6 +320,11 @@ function Workspace() {
           for (const line of lines) {
             const event = JSON.parse(line);
             if (event.error) throw new DiagnosticError(event.error, event.details || event.error);
+            if (Number.isSafeInteger(event.requestTokens)) {
+              initialPreview.requestTokens = event.requestTokens;
+              initialPreview.reported = event.reported;
+              setPreview(current => current && { ...current, requestTokens: event.requestTokens, reported: event.reported });
+            }
             if (event.done) {
               saved = true;
               if (event.warning) setError({ message: event.warning });

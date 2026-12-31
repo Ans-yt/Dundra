@@ -28,7 +28,6 @@ type Options = {
   continuePrefill?: boolean;
   formatLore?: (text: string) => string;
   reserved?: number;
-  preview?: boolean;
 };
 
 const system = (content: string): Entry => ({ role: "system", content });
@@ -197,7 +196,7 @@ export function arrangePreset(options: Options): Entry[] {
 
   // Reserve the fixed prompt and requested response once. Keep the newest
   // contiguous history and fit whole example dialogues in the remaining room.
-  let remaining = options.preview ? Infinity : settings.contextSize - settings.maxOutput - 3 - (options.reserved ?? 0);
+  let remaining = settings.contextSize - settings.maxOutput - 3 - (options.reserved ?? 0);
   for (const entry of [...prefix, ...fixed, ...controls]) remaining -= messageCost(entry);
   const keptExamples: Entry[] = [];
   function fitExamples() {

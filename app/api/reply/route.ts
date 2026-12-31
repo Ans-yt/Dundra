@@ -1,21 +1,17 @@
+import { assemblePrompt } from "../../../lib/assemble-prompt";
 import { workspaceRequest } from "../../../lib/access";
 import { applyRules, withScopedRules } from "../../../lib/regex-server";
-import { presetSettings, promptOrder } from "../../../lib/tavern";
 import { hasUnclosedPlan, planContext, planSourceLimit, unclosedPlanMessage } from "../../../lib/plans";
-import { activeLore } from "../../../lib/lore-activation";
 import { promptCard } from "../../../lib/cards";
-import { withEmbeddedLore } from "../../../lib/lorebook";
-import { asFiles, attachmentKinds, mediaRequestLimit, validMedia } from "../../../lib/attachment";
-import { arrangePreset, messageCost } from "../../../lib/preset-prompt";
+import { attachmentKinds, mediaRequestLimit, validMedia } from "../../../lib/attachment";
 import { prepareExtensions } from "../../../lib/extensions";
 import { database, resolveChatMedia, beginMemorySummary, connectionAdvanced, originalFields, loreTiming, character, linkedChatLorebooks, chatModelConnection, chatOptions, conversation, finishReply, generationConfig, memoryStatus, persona, type ReplyAction } from "../../../lib/store";
 import { errorDiagnostic, failure, field, fields, RequestError } from "../../../lib/http";
 import { generate } from "../../../lib/provider";
 import { after } from "next/server";
 import { summarizeChat } from "../../../lib/summarize-chat";
-import { buildPrompt, withPrefill } from "../../../lib/chat-prompt";
-import { chatHistoryText, chatNameInstruction, expandNames, personaText, stripAssistantThoughts, thinkingSplitter } from "../../../lib/chat-text";
-import { effectivePrompt } from "../../../lib/generation";
+import { withPrefill } from "../../../lib/chat-prompt";
+import { chatNameInstruction, thinkingSplitter } from "../../../lib/chat-text";
 
 export const runtime = "nodejs";
 
@@ -60,122 +56,17 @@ export async function POST(request: Request) {
     if (mode === "send" && media && !options.bonus.inlineMedia && action?.mode === "send" && !action.input.trim()) {
       throw new RequestError("Add a message or enable Send inline media in Bonus settings.");
     }
-    const saved = { ...generation.current, ...(preset && presetSettings(preset)), ...options.generation };
-    const expand = (text: string) => expandNames(text, chatName, player?.name || "you");
-    const settings = { ...saved, globalPrompt: expand(effectivePrompt(generation, connection.promptId)), prefill: mode === "continue" || mode === "impersonate" ? "" : expand(saved.prefill) };
-    const exampleSection = card.mes_example && "Example dialogue:\n" + card.mes_example;
-    const hasEmbeddedExamples = Boolean(exampleSection && item.instructions.includes(exampleSection));
-    const instructions = hasEmbeddedExamples ? item.instructions.replace(exampleSection!, "") : item.instructions;
-    const summary = [options.memory, memoryStatus(id).summary].filter(Boolean).join("\n\n");
-    const system = [expand(instructions), player && "Player persona: " + personaText({ name: player.name, description: expand(player.description) }),
-      summary && "Chat summary:\n" + expand(summary)].filter(Boolean).join("\n\n");
-    const history = (mode === "send" || mode === "impersonate" ? current.messages : current.messages.slice(0, targetIndex + Number(mode === "continue")))
-      .map((message,i,list) => ({ ...message, content: rule(chatHistoryText(message, options.formats, chatName, player?.name || "you"),message.role==="user"?1:2,"prompt",list.length-i-1) }));
-    const continuePrompt = options.actionPrompts.continue || (typeof preset?.continue_nudge_prompt === "string" && preset.continue_nudge_prompt) || "**continue this scene.**";
-    const input = action?.mode === "send" ? rule(expand(outgoing),1,"prompt") : mode === "impersonate" ? (history.length ? null : "") : mode === "continue" && options.bonus.continuePrefill ? null : mode === "continue" ? expand(continuePrompt)
-      : history.at(-1)?.role === "user" ? null : "Begin the scene with an opening message.";
-    const ordered = preset && promptOrder(preset).length > 0;
-    const trigger = mode === "send" ? "normal" : mode === "alternate" ? body.regenerate === true ? "regenerate" : "swipe" : mode;
-    const books = withEmbeddedLore(card.character_book, linkedChatLorebooks(current.chat));
-    const scan = mode === "send" ? [...history, { content: input || "" }] : history;
-    const timed = books.some(book => book.entries.some(entry => entry.sticky || entry.cooldown));
-    const context = { character: item.name, nickname: chatName, characterId: item.id, tags: item.tags.split(","), seed: id, messageCount: scan.length,
-      previous: timed ? loreTiming(id, mode === "send" || mode === "impersonate" ? undefined : target.id + Number(mode === "continue")) : undefined, trigger };
-    const lore = activeLore(books, scan, context);
-    const images = new Set<string>();
-    let availableImageBytes = Math.ceil(8 * 1024 * 1024 / 3) * 4;
-    const imageLabels: string[] = [];
-    if (options.bonus.inlineMedia) for (const entry of lore.visualEntries) {
-      const first = images.size + 1;
-      for (const image of entry.images) {
-        if (!images.has(image) && image.length <= availableImageBytes) {
-          images.add(image);
-          availableImageBytes -= image.length;
-        }
-      }
-      if (images.size >= first) imageLabels.push(`${first === images.size ? first : first + "–" + images.size}. ${entry.name}`);
-    }
-    const imageNotes = imageLabels.length ? "Lorebook visual references in order:\n" + imageLabels.join("\n") : "";
-    const starts = Object.fromEntries(lore.activations.map(key => [key, scan.length]));
-    const formatLore = (text: string) => rule(rule(text, 5, "save"), 5, "prompt");
-    const systemWithLore = ordered ? "" : [...lore.before_char.map(text => formatLore(expand(text))), system,
-      ...lore.after_char.map(text => formatLore(expand(text)))].filter(Boolean).join("\n\n");
-    const depthEntries = ordered ? [] : lore.at_depth.map(entry => ({ ...entry, content: formatLore(expand(entry.content)) }));
-    if (!ordered && options.authorNote) depthEntries.push({ role: "system", content: expand(options.authorNote), depth: options.noteDepth });
-    const impersonation = mode === "impersonate" ? expand(options.actionPrompts.impersonate || (typeof preset?.impersonation_prompt === "string" && preset.impersonation_prompt) || "Write only the next message as {{user}}, in their voice. Leave {{char}}’s response to the next turn.") : "";
-    const profilePrompt = ordered && connection.promptId && generation.prompts.some(item => item.id === connection.promptId) ? settings.globalPrompt : "";
-    const continuePrefillPrompt = mode === "continue" && options.bonus.continuePrefill ? expand(options.actionPrompts.continue) : "";
-    const reserved = [ordered ? "" : impersonation, profilePrompt, imageNotes, identity]
-      .reduce((sum, content) => sum + messageCost({ role: "system", content }), 0);
-    let prompt;
-    if (ordered && preset) {
-      // The preset owns the history budget. Pre-trimming here changes injection depths.
-      const turns = history.map(message => ({ role: message.role, content: message.content, media: message.media,
-        name: message.role === "user" ? message.player?.name : undefined }));
-      prompt = arrangePreset({
-        preset, settings, card, character: chatName, player: player?.name || "you", persona: player?.description ?? "",
-        history: mode === "send" ? [...turns, { role: "user", content: input || "", media }] : turns,
-        trigger, lore, examples: options.bonus.examples, memory: summary, note: options.authorNote,
-        noteDepth: options.noteDepth, impersonation, continuePrompt: options.actionPrompts.continue,
-        continuePrefill: options.bonus.continuePrefill, formatLore, reserved,
-      });
-    } else {
-      const extras = depthEntries.reduce((sum, entry) => sum + messageCost(entry), 0);
-      const contextSize = settings.contextSize - reserved - extras - messageCost({ role: "system", content: continuePrefillPrompt });
-      prompt = buildPrompt(systemWithLore, history, input, { ...settings, contextSize }, media,
-        hasEmbeddedExamples ? { text: expand(card.mes_example!), behavior: options.bonus.examples } : undefined);
-      const historyEnd = prompt.length - Number(Boolean(settings.prefill));
-      for (const entry of depthEntries.reverse().sort((a,b) => a.depth - b.depth)) {
-        prompt.splice(Math.max(1, historyEnd - entry.depth), 0, { role: entry.role, content: entry.content });
-      }
-    }
-    if (profilePrompt) prompt.unshift({ role: "system", content: profilePrompt });
-    if (identity) {
-      if (prompt[0]?.role === "system") prompt[0].content = identity + "\n\n" + prompt[0].content;
-      else prompt.unshift({ role: "system", content: identity });
-    }
-    if (!ordered && mode === "continue" && options.bonus.continuePrefill) {
-      const tail = history.at(-1)!;
-      const index = prompt.findLastIndex(message => message.role === "assistant" && message.content === tail.content);
-      if (index >= 0) prompt.splice(index, 1);
-      if (continuePrefillPrompt) prompt.push({ role: "system", content: continuePrefillPrompt });
-      prompt.push({ role: "assistant", content: tail.content });
-    }
-    if (!ordered) prompt = prompt.map(message => message.role === "assistant"
-      ? { ...message, content: stripAssistantThoughts(message.content, options.formats) } : message)
-      .filter(message => message.role !== "assistant" || message.media || message.content.trim());
-    // Only read the bytes of media retained in this request, after context trimming.
-    const { inlineMedia, mediaHistory } = options.bonus;
-    let sentGroups = 0;
-    for (let i = prompt.length - 1; i >= 0; i--) {
-      const message = prompt[i];
-      if (!message.media) continue;
-      if (inlineMedia && (!mediaHistory || sentGroups < mediaHistory)) {
-        message.media = asFiles(message.media).map(resolveChatMedia);
-        sentGroups++;
-      } else {
-        message.media = undefined;
-        if (!message.content.trim()) message.content = "[Attachment omitted]";
-      }
-    }
-    if (imageNotes) {
-      const user = prompt.findLast(message => message.role === "user" && (!ordered || message.history));
-      if (user) {
-        const media = asFiles(user.media);
-        user.content = [user.content, imageNotes].filter(Boolean).join("\n\n");
-        user.media = [...images, ...media];
-      } else {
-        const tail = prompt.at(-1)?.role === "assistant" ? prompt.length - 1 : prompt.length;
-        prompt.splice(tail, 0, { role: "user", content: imageNotes, media: [...images] });
-      }
-    }
-    if (!ordered && impersonation) prompt.push({ role: "system", content: impersonation });
+    const { prompt, settings, expand, starts, lore } = assemblePrompt({
+      id, current, item, player, chatName, identity, generation, options, preset, card, promptId: connection.promptId,
+      mode, action, outgoing, media, targetIndex, regenerate: body.regenerate, rule, linked: linkedChatLorebooks(current.chat),
+      automaticSummary: memoryStatus(id).summary, timing: before => loreTiming(id, before), resolveChatMedia,
+    });
     const abort = new AbortController();
     const signal = AbortSignal.any([request.signal, abort.signal]);
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
-        const emit = (event: { delta?: string; reasoning?: string; thinkingMs?: number; display?: string; done?: true; draft?: string; automationIds?: string[]; warning?: string; error?: string; details?: string }) => controller.enqueue(encoder.encode(JSON.stringify(event) + "\n"));
+        const emit = (event: { requestTokens?: number; reported?: boolean; delta?: string; reasoning?: string; thinkingMs?: number; display?: string; done?: true; draft?: string; automationIds?: string[]; warning?: string; error?: string; details?: string }) => controller.enqueue(encoder.encode(JSON.stringify(event) + "\n"));
         let publishTimer: ReturnType<typeof setTimeout> | undefined;
         try {
           let reply = "";
@@ -225,7 +116,7 @@ export async function POST(request: Request) {
             else samplers.seed = options.bonus.seed;
           }
           const raw = generate(prompt, signal, connection, settings, thinkingLevel, options.formats.reasoning ? receiveReasoning : undefined,
-            samplers, { settings: options.bonus, character: chatName, player: player?.name || "You" });
+            samplers, { onTokens: (requestTokens, reported) => emit({ requestTokens, reported }), settings: options.bonus, character: chatName, player: player?.name || "You" });
           const splitter = thinkingSplitter(options.formats);
           async function* visible() {
             for await (const chunk of raw) for (const part of splitter.split(chunk)) {

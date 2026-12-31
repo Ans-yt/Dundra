@@ -365,6 +365,7 @@ textarea { resize: vertical; }
 .chat-prose strong { color: var(--story-bold); }
 .chat-prose a { text-decoration: underline; text-underline-offset: 3px; color: var(--violet); }
 .chat-prose .chat-dialogue { color: var(--story-dialogue); font-style: normal; }
+.chat-prose .chat-dialogue :is(em, strong, code) { color: inherit; }
 .chat-prose :is(h1, h2, h3, h4, h5, h6) { font: 700 1.05em/1.35 var(--story-font); }
 .chat-prose h1 { font-size: 1.42em; }
 .chat-prose h2 { font-size: 1.23em; }

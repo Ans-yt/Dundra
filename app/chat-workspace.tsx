@@ -5,7 +5,7 @@ import { AppAlert } from "./alerts";
 import type { Problem } from "../lib/diagnostics";
 import { ArrowDown, ArrowLeft, ArrowUp, Cpu, Settings2, Square } from "lucide-react";
 import type { ChatSession, Persona } from "../lib/types";
-import { chatHistoryText, expandNames } from "../lib/chat-text";
+import { expandNames } from "../lib/chat-text";
 import { RememberMessage, LoreLinks } from "./lorebooks";
 import { ThinkingPicker } from "./thinking-picker";
 import { ChatSettings, chatTextStyle, type ChatSettingsChange, type ChatViewPreview } from "./chat-settings";
@@ -24,7 +24,7 @@ import { ChatTransfer } from "./chat-transfer";
 
 export type ReplyMode = "impersonate" | "send" | "continue" | "alternate";
 export type ReplyPhase = "waiting" | "thinking" | "answering";
-export type ReplyPreview = { baseCount: number; phase: ReplyPhase; thinkingMs?: number; thinkingSince?: number; text: string; reasoning: string; mode: ReplyMode; input: string; messageId?: number; media?: Media; display?: string };
+export type ReplyPreview = { requestTokens?: number; reported?: boolean; baseCount: number; phase: ReplyPhase; thinkingMs?: number; thinkingSince?: number; text: string; reasoning: string; mode: ReplyMode; input: string; messageId?: number; media?: Media; display?: string };
 
 type ChatWorkspaceProps = {
   session: ChatSession;
@@ -79,22 +79,21 @@ export function ChatWorkspace({ session, advanced, personas, draft, mediaDrafts,
     : preferences.background ? mediaUrl("background", chat.id, preferences.background) : undefined;
   const player = chat.persona || "You";
   const countTokens = useTokenCounter();
-  const formats = preferences.options.formats;
   const [rename, setRename] = useState<string | null>(null);
   const [jumpState, setJumpState] = useState<"hidden" | "visible" | "idle">("hidden");
   const [showTokens, setShowTokens] = useState(false);
-  const historyTokens = useMemo(() => countTokens
-    ? messages.reduce((total, message) => total + countTokens(chatHistoryText(message, formats, chat.character, chat.persona || "you")), 0) : null,
-  [countTokens, messages, formats, chat.character, chat.persona]);
-  const { tokens } = preferences;
-  const breakdown = [
-    { label: tokens.ordered ? "Preset, character & persona" : "Prompt & lore", value: tokens.prompt },
-    { label: tokens.ordered ? "Chat name" : "Character instructions", value: tokens.instructions },
-    { label: "Persona", value: tokens.persona },
-    { label: "Memory & author’s note", value: tokens.memory },
-    { label: "Chat history", value: tokens.includesHistory ? historyTokens : 0 },
+  const [lastInput, setLastInput] = useState<{ tokens: number; reported: boolean } | null>(null);
+  const requestTokens = preview?.requestTokens;
+  const reported = preview?.reported;
+  useEffect(() => {
+    if (requestTokens !== undefined) setLastInput({ tokens: requestTokens, reported: !!reported });
+  }, [requestTokens, reported]);
+  const historyTokens = preferences.tokens.history;
+  const totalTokens = preview?.requestTokens ?? preferences.tokens.total;
+  const breakdown = preview?.requestTokens != null ? [] : [
+    { label: "Instructions, lore & other context", value: Math.max(0, (totalTokens ?? 0) - historyTokens) },
+    { label: "Retained history", value: historyTokens },
   ];
-  const totalTokens = historyTokens === null ? null : breakdown.reduce((sum, row) => sum + (row.value ?? 0), 0);
   const subtitle = [chat.title !== chat.character ? chat.character : "", chat.persona ? "as " + chat.persona : ""].filter(Boolean).join(" · ");
   const allowed = useMemo(() => attachmentKinds(advanced.enabled && advanced.audio, advanced.enabled && advanced.video),
     [advanced.enabled, advanced.audio, advanced.video]);
@@ -380,7 +379,8 @@ export function ChatWorkspace({ session, advanced, personas, draft, mediaDrafts,
         {breakdown.map(row => !!row.value && <div key={row.label}><dt>{row.label}</dt><dd>{row.value.toLocaleString()}</dd></div>)}
         <div><dt>Total</dt><dd>{totalTokens?.toLocaleString() ?? "…"}</dd></div>
       </dl>
-      <p className="token-caption">Saved text before context trimming. Drafts and media are excluded. {tokens.includesHistory ? "Openings count once in history." : "This preset skips chat history."}</p>
+      {!preview && lastInput && <p className="token-caption">Last request · {lastInput.reported ? "Provider reported " : "Estimated ~"}{lastInput.tokens.toLocaleString()} input tokens</p>}
+      <p className="token-caption">{totalTokens === null ? preferences.loreWarning || "Estimate unavailable" : preview?.requestTokens != null ? (preview.reported ? "Input tokens reported by the provider." : "Outgoing text after prompt processing. Media excluded.") : "Saved context after regex, memory and context trimming. Drafts and media excluded."}</p>
     </PresetDialog>}
     {deleteIndex >= 0 && <PresetDialog title="Delete messages?" close={() => { if (!locked) setDeleteTarget(null); }}>
       <p className="preset-import-content">{deleteIndex === messages.length - 1

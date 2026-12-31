@@ -1,3 +1,4 @@
+import { countTextTokens } from "./tokens";
 import type { PromptMessage as Prompt } from "./chat-prompt";
 import type { GenerationSettings } from "./generation";
 import { RequestError } from "./http";
@@ -81,16 +82,9 @@ export async function listModels(endpoint: string, key: string, signal: AbortSig
   }
 }
 
-export async function* generate(messages: Prompt[], signal: AbortSignal,
-  connection: { endpoint: string; model: string; key: string; thinking?: { enabled: boolean } },
-  settings: GenerationSettings, thinkingLevel = "", onReasoning?: (text: string) => void, samplers: Record<string,number> = {},
-  bonus?: { settings: ChatBonus; character: string; player: string }) {
-  const { model, key } = connection;
-  const base = connection.endpoint.replace(/\/+$/, "");
-  const tokenLimit = connection.thinking?.enabled ? "max_completion_tokens" : "max_tokens";
-  const headers = new Headers({ "Content-Type": "application/json" });
-  if (key) headers.set("Authorization", "Bearer " + key);
-  for (const { name, value } of headersForEndpoint(bonus?.settings, connection.endpoint)) headers.set(name, value);
+type FormatOptions = { settings: ChatBonus; character: string; player: string };
+
+export function formatMessages(messages: Prompt[], bonus?: FormatOptions) {
   const formatted: Parameters<typeof postProcessPrompt>[0] = [];
   let previousMergeable = false;
   for (const message of messages) {
@@ -103,7 +97,32 @@ export async function* generate(messages: Prompt[], signal: AbortSignal,
       ? mediaParts(message.content, message.media, bonus?.settings.imageQuality) : message.content });
     previousMergeable = mergeable;
   }
-  const wire: unknown[] = bonus ? postProcessPrompt(formatted, bonus.settings.postProcessing, bonus.character, bonus.player) : formatted;
+  return bonus ? postProcessPrompt(formatted, bonus.settings.postProcessing, bonus.character, bonus.player) : formatted;
+}
+
+export function textTokens(messages: ReturnType<typeof formatMessages>) {
+  let total = 0;
+  for (const { name, content } of messages) {
+    if (name) total += countTextTokens(name);
+    if (typeof content === "string") total += countTextTokens(content);
+    else for (const part of content) if ("text" in part) total += countTextTokens(part.text);
+  }
+  return total;
+}
+
+export async function* generate(messages: Prompt[], signal: AbortSignal,
+  connection: { endpoint: string; model: string; key: string; thinking?: { enabled: boolean } },
+  settings: GenerationSettings, thinkingLevel = "", onReasoning?: (text: string) => void, samplers: Record<string,number> = {},
+  bonus?: FormatOptions & { onTokens?: (tokens: number, reported: boolean) => void }) {
+  const { model, key } = connection;
+  const base = connection.endpoint.replace(/\/+$/, "");
+  const tokenLimit = connection.thinking?.enabled ? "max_completion_tokens" : "max_tokens";
+  const headers = new Headers({ "Content-Type": "application/json" });
+  if (key) headers.set("Authorization", "Bearer " + key);
+  for (const { name, value } of headersForEndpoint(bonus?.settings, connection.endpoint)) headers.set(name, value);
+  const formatted = formatMessages(messages, bonus);
+  const wire: unknown[] = formatted;
+  let inputTokens = bonus?.onTokens ? textTokens(formatted) : 0;
   const functions = !!bonus?.settings.functionCalling && allowsFunctions(bonus.settings.postProcessing);
   for (let round = 0; round <= 3; round++) {
     const calls = new Map<number, ToolCall>();
@@ -121,13 +140,14 @@ export async function* generate(messages: Prompt[], signal: AbortSignal,
       ...(settings.repetitionPenalty > 0 && { repetition_penalty: settings.repetitionPenalty }),
       ...(settings.frequencyPenalty !== 0 && { frequency_penalty: settings.frequencyPenalty }),
     };
+    bonus?.onTokens?.(inputTokens, false);
     for await (const piece of readStream(base, headers, payload, signal, calls, text => {
       if (toolsAvailable && bonus?.settings.interleavedThinking) {
         if (reasoning.length + text.length > 2000000) throw new Error("The tool exchange exceeded its reasoning limit.");
         reasoning += text;
       }
       onReasoning?.(text);
-    })) {
+    }, bonus?.onTokens)) {
       if (toolsAvailable) assistant += piece;
       yield piece;
     }
@@ -135,8 +155,10 @@ export async function* generate(messages: Prompt[], signal: AbortSignal,
     if (!toolsAvailable) throw new Error("The provider requested an unavailable tool.");
     const requested = [...calls.values()];
     if (requested.some(call => !call.id || !call.function.name)) throw new Error("The provider returned an incomplete tool call.");
+    const offset = wire.length;
     wire.push({ role: "assistant", content: assistant || null, tool_calls: requested, ...(reasoning && { reasoning_content: reasoning }) });
     for (const call of requested) wire.push({ role: "tool", tool_call_id: call.id, content: rollDice(call) });
+    if (bonus?.onTokens) inputTokens += countTextTokens(JSON.stringify(wire.slice(offset)));
   }
 }
 
@@ -157,7 +179,7 @@ function rollDice(call: ToolCall) {
   return "Use 1–20 dice with 2–1000 sides.";
 }
 
-async function* readStream(base: string, headers: Headers, payload: object, signal: AbortSignal, calls: Map<number, ToolCall>, onReasoning: (text: string) => void) {
+async function* readStream(base: string, headers: Headers, payload: object, signal: AbortSignal, calls: Map<number, ToolCall>, onReasoning: (text: string) => void, onTokens?: (tokens: number, reported: boolean) => void) {
   const response = await fetch(base + "/chat/completions", {
     method: "POST", headers, body: JSON.stringify(payload),
     signal: AbortSignal.any([signal, AbortSignal.timeout(900_000)]),
@@ -193,6 +215,8 @@ async function* readStream(base: string, headers: Headers, payload: object, sign
         const payload = JSON.parse(data);
         if (payload.error) throw new DiagnosticError("The provider reported a generation error.",
           providerMessage(payload.error, secrets) || "The stream contained a provider error without a message.");
+        const used = payload.usage?.prompt_tokens;
+        if (Number.isSafeInteger(used) && used > 0) onTokens?.(used, true);
         const choice = payload.choices?.[0];
         if (choice?.finish_reason) finished = true;
         for (const fragment of choice?.delta?.tool_calls ?? []) {

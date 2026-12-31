@@ -1,16 +1,17 @@
-import { loreEntryLimit, lorebookFileLimit, withEmbeddedLore, type LoreEntry, type Lorebook, type LoreScope } from "./lorebook";
-import { activeLore } from "./lore-activation";
-import { arrangePreset } from "./preset-prompt";
-import { defaults, presetSettings, promptOrder, type Preset, type Advanced } from "./tavern";
+import { loreEntryLimit, lorebookFileLimit, type LoreEntry, type Lorebook, type LoreScope } from "./lorebook";
+import { assemblePrompt } from "./assemble-prompt";
+import { applyRules, withScopedRules } from "./regex-server";
+import { formatMessages, textTokens } from "./provider";
+import { defaults, presetSettings, type Preset, type Advanced } from "./tavern";
 import { existsSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import { promptCard, type CardDraft, type CardFields } from "./cards";
-import { defaultGeneration, effectivePrompt, type GenerationConfig } from "./generation";
+import { defaultGeneration, type GenerationConfig } from "./generation";
 import { countTextTokens } from "./tokens";
 import { postProcessingModes } from "./chat-bonus";
 import { defaultChatOptions, type ChatOptions } from "./chat-options";
-import { chatHistoryText, chatNameInstruction, expandNames, personaText } from "./chat-text";
+import { chatNameInstruction, expandNames } from "./chat-text";
 import type { StoredImage } from "./media";
 
 import type { Character, Chat, ChatPreferences, Conversation, Message, ModelProfile, ModelProfiles, ModelThinking, Persona } from "./types";
@@ -566,66 +567,29 @@ export function chatPreferences(id: string, session?: Conversation): ChatPrefere
   const status = memoryStatus(id);
   let loreWarning: string | undefined;
   let loreMatches: ChatPreferences["loreMatches"] = [];
-  const tokens = { instructions: 0, prompt: 0, memory: 0, persona: 0, ordered: false, includesHistory: true };
-  const current = session ?? conversation(id, false);
+  const tokens: ChatPreferences["tokens"] = { history: 0, total: null };
+  const current = session ?? conversation(id);
   if (current) {
-    const { chat, messages } = current;
-    const actor = character(chat.character_id);
+    const { chat } = current;
+    const item = character(chat.character_id);
     const player = chat.persona_id ? persona(chat.persona_id) : undefined;
-    const card = promptCard(originalFields(chat.character_id), actor?.instructions ?? "");
-    const books = withEmbeddedLore(card.character_book, linkedChatLorebooks(chat));
-    const expand = (s: string) => expandNames(s, chat.character, chat.persona || "you");
-    const settings = { ...inherited, ...options.generation };
-    const ordered = !!preset && promptOrder(preset).length > 0;
-    tokens.ordered = ordered;
-    const summary = [options.memory, status.summary].filter(Boolean).join("\n\n");
-    if (summary) tokens.memory = countTextTokens("Chat summary:\n" + expand(summary));
-    tokens.memory += countTextTokens(expand(options.authorNote));
-    if (actor?.nickname) tokens.instructions = countTextTokens(chatNameInstruction(actor.name, actor.nickname));
-    tokens.prompt = countTextTokens(expand(settings.prefill));
-    const scanDepth = books.reduce((max, book) => book.entries.reduce((depth, entry) => Math.max(depth, entry.scanDepth ?? 0), Math.max(max, book.scan_depth)), 0);
-    const relevant = ordered ? messages : scanDepth ? messages.slice(-scanDepth) : [];
-    const history = relevant.map(message => ({
-      role: message.role,
-      content: chatHistoryText(message, options.formats, chat.character, chat.persona || "you"),
-    }));
-    const context = { character: actor?.name, nickname: chat.character, characterId: chat.character_id, tags: actor?.tags.split(","), seed: id,
-      messageCount: messages.length, previous: books.length || ordered ? loreTiming(id) : undefined, trigger: "normal" };
-    // A malformed imported keyword should not block opening the chat to edit or unlink the book.
-    function previewLore(sources: Parameters<typeof activeLore>[0]) {
-      try { return activeLore(sources, history, context); }
-      catch (error) {
-        if (!(error instanceof RequestError)) throw error;
-        loreWarning = error.message;
-        return activeLore([], [], context);
-      }
+    if (item) try {
+      const card = promptCard(originalFields(item.id), item.instructions);
+      const scoped = withScopedRules(cfg, card.regex_scripts);
+      const { prompt } = assemblePrompt({
+        id, current, item, player, chatName: chat.character, identity: chatNameInstruction(item.name, chat.character),
+        generation, options, preset, card, promptId: connection.promptId, mode: "preview",
+        rule: (text, placement, stage, depth = 0) => applyRules(scoped, text, placement, stage, depth, player?.name || "you", chat.character),
+        linked: linkedChatLorebooks(chat), automaticSummary: status.summary, timing: before => loreTiming(id, before),
+        resolveChatMedia, onLore: matches => { loreMatches = matches; },
+      });
+      tokens.history = prompt.reduce((sum, msg) => msg.history ? sum + countTextTokens(msg.content) : sum, 0);
+      tokens.total = textTokens(formatMessages(prompt, { settings: options.bonus, character: chat.character, player: player?.name || "You" }));
+    } catch (error) {
+      // Invalid imported rules or an oversized prompt must not lock users out of the editor.
+      if (!(error instanceof RequestError)) throw error;
+      loreWarning = error.message;
     }
-    const lore = previewLore(books);
-    loreMatches = lore.matched;
-    const instructions = actor?.instructions ?? "";
-    const withoutExamples = card.mes_example ? instructions.replace("Example dialogue:\n" + card.mes_example, "") : instructions;
-    if (ordered && preset) {
-      try {
-        const entries = arrangePreset({
-          preset, settings: { ...settings, prefill: "" }, card, character: chat.character, player: chat.persona || "you",
-          persona: player?.description ?? "", history, trigger: "normal", lore, examples: options.bonus.examples, preview: true,
-        });
-        tokens.includesHistory = !history.length || entries.some(entry => entry.history);
-        for (const entry of entries) if (!entry.history) tokens.prompt += countTextTokens(entry.content);
-      } catch (error) {
-        // Keep the chat accessible so an oversized preset can be edited or disabled.
-        if (!(error instanceof RequestError)) throw error;
-        loreWarning ??= error.message;
-      }
-      const profilePrompt = generation.prompts.find(item => item.id === connection.promptId);
-      if (profilePrompt) tokens.prompt += countTextTokens(expand(profilePrompt.content));
-    } else {
-      tokens.prompt += countTextTokens(expand(effectivePrompt(generation, connection.promptId)));
-      tokens.instructions += countTextTokens(expand(options.bonus.examples === "strip" ? withoutExamples : instructions));
-      if (player) tokens.persona = countTextTokens("Player persona: " + personaText({ name: player.name, description: expand(player.description) }));
-      for (const entry of [...lore.before_char, ...lore.after_char]) tokens.prompt += countTextTokens(expand(entry));
-    }
-    if (!ordered) for (const entry of lore.at_depth) tokens.prompt += countTextTokens(expand(entry.content));
   }
   const background = database().prepare("SELECT version FROM chat_backgrounds WHERE id = ?").get(id);
   return {
